@@ -591,10 +591,10 @@ export function useTemplateManager(showToast) {
     [showToast, storageMode, updateSyncConfig],
   );
 
-  // Flow 3: Real Excel template parser
+  // Flow 3: Real Excel template parser (ExcelJS for .xlsx/.xlsm, xlsx fallback for .xls)
   const parseExcelTemplate = useCallback(async (file) => {
     const buffer = await file.arrayBuffer();
-    const result = parseTemplateWorkbook(buffer.slice(0), file.name);
+    const result = await parseTemplateWorkbook(buffer.slice(0), file.name);
     return {
       ...result,
       rawFile: {

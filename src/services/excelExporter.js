@@ -1,4 +1,54 @@
-﻿// Extracted from legacy script.js — pure ES module Excel/XLSX exporter
+import ExcelJS from 'exceljs';
+
+function rgbStringToArgb(value) {
+  const str = String(value || '').trim();
+  if (!str) return null;
+  const hexMatch = str.match(/^#([0-9a-f]{6})$/i);
+  if (hexMatch) return `FF${hexMatch[1].toUpperCase()}`;
+  const rgbMatch = str.match(/rgba?\(([^)]+)\)/i);
+  if (!rgbMatch) return null;
+  const parts = rgbMatch[1].split(',').map((p) => Number(p.trim()));
+  if (parts.length >= 4 && parts[3] === 0) return null;
+  if (parts.slice(0, 3).some((n) => !Number.isFinite(n))) return null;
+  const hex = parts
+    .slice(0, 3)
+    .map((n) =>
+      Math.max(0, Math.min(255, Math.round(n)))
+        .toString(16)
+        .padStart(2, '0'),
+    )
+    .join('')
+    .toUpperCase();
+  return `FF${hex}`;
+}
+
+function cssBorderToExcel(computed, side) {
+  const style = computed[`border${side}Style`];
+  const width = Number.parseFloat(computed[`border${side}Width`]);
+  const color = rgbStringToArgb(computed[`border${side}Color`]);
+  if (!color || !Number.isFinite(width) || width <= 0 || style === 'none') {
+    return undefined;
+  }
+  let excelStyle = 'thin';
+  if (style === 'double') excelStyle = 'double';
+  else if (style === 'dashed') excelStyle = 'dashed';
+  else if (style === 'dotted') excelStyle = 'dotted';
+  else if (width >= 2) excelStyle = 'medium';
+  return {style: excelStyle, color: {argb: color}};
+}
+
+function readCellText(cell) {
+  const copy = cell.cloneNode(true);
+  copy.querySelectorAll('br').forEach((br) => {
+    br.replaceWith(document.createTextNode('\n'));
+  });
+  return copy.textContent
+    .replace(/\u00a0/g, ' ')
+    .replace(/[ \t]*\r?\n[ \t]*/g, '\n')
+    .replace(/\n{2,}/g, '\n')
+    .trim();
+}
+
 function cloneTripPaperForExport(trip, paperElement) {
   const source = paperElement || document.getElementById('deliveryNotePaper');
   const exportedPaper = source.cloneNode(true);
@@ -23,1047 +73,332 @@ function cloneTripPaperForExport(trip, paperElement) {
   return exportedPaper;
 }
 
-function getExportCellText(cell) {
-  const signatureImage = cell.querySelector('.dn-signature-image');
-  if (
-    signatureImage &&
-    signatureImage.src.startsWith('data:image/png;base64,')
-  ) {
-    return `__DELIVERY_SIGNATURE__${signatureImage.src}`;
-  }
-  const copy = cell.cloneNode(true);
-  copy.querySelectorAll('br').forEach((lineBreak) => {
-    lineBreak.replaceWith(document.createTextNode('\n'));
-  });
-  Array.from(copy.querySelectorAll('table'))
-    .reverse()
-    .forEach((nestedTable) => {
-      const text = Array.from(nestedTable.rows)
-        .map((row) =>
-          Array.from(row.cells)
-            .map((nestedCell) => nestedCell.textContent.trim())
-            .join(' | '),
-        )
-        .join('\n');
-      nestedTable.replaceWith(document.createTextNode(text));
-    });
-  return copy.textContent
-    .replace(/\u00a0/g, ' ')
-    .replace(/[ \t]*\r?\n[ \t]*/g, '\n')
-    .replace(/\n{2,}/g, '\n')
-    .trim();
-}
-
-function escapeSpreadsheetXml(value) {
-  return String(value ?? '')
-    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&apos;');
-}
-
-function getSpreadsheetColor(value) {
-  const match = String(value || '').match(/rgba?\(([^)]+)\)/i);
-  if (!match) {
-    const hex = String(value || '').match(/^#([0-9a-f]{6})$/i);
-    return hex ? `#${hex[1].toUpperCase()}` : '';
-  }
-  const channels = match[1].split(',').map((channel) => Number(channel.trim()));
-  if (channels.length > 3 && channels[3] === 0) return '';
-  if (channels.slice(0, 3).some((channel) => !Number.isFinite(channel))) {
-    return '';
-  }
-  return `#${channels
-    .slice(0, 3)
-    .map((channel) =>
-      Math.max(0, Math.min(255, Math.round(channel)))
-        .toString(16)
-        .padStart(2, '0'),
-    )
-    .join('')
-    .toUpperCase()}`;
-}
-
-function getSpreadsheetBorder(computed, side) {
-  const lineStyle = computed[`border${side}Style`];
-  const width = Number.parseFloat(computed[`border${side}Width`]);
-  const color = getSpreadsheetColor(computed[`border${side}Color`]);
-  if (!color || !Number.isFinite(width) || width <= 0 || lineStyle === 'none') {
-    return null;
-  }
-  const excelLineStyle =
-    {
-      dashed: 'Dash',
-      dotted: 'Dot',
-      double: 'Double',
-    }[lineStyle] || 'Continuous';
-  return {
-    side,
-    lineStyle: excelLineStyle,
-    weight: Math.max(0.5, Math.min(3, Math.round(width * 2) / 2)),
-    color,
-  };
-}
-
-function registerSpreadsheetCellStyle(
-  cell,
-  styleRegistry,
-  additionalBorders = [],
-  containerCell = cell,
-  removedBorders = [],
-  alignmentOverride = {},
-) {
-  const computed = window.getComputedStyle(cell);
-  const containerComputed =
-    containerCell === cell ? computed : window.getComputedStyle(containerCell);
-  const fontWeight = Number.parseInt(computed.fontWeight, 10);
-  const fontSize = Number.parseFloat(computed.fontSize);
-  const fontFamily = computed.fontFamily
-    .split(',')[0]
+export function getUniqueWorksheetName(name, usedNames) {
+  const cleaned = String(name || 'Sheet')
+    .replace(/[\\/?*[\]:]/g, ' ')
     .trim()
-    .replace(/^['"]|['"]$/g, '');
-  const horizontal =
-    {
-      center: 'Center',
-      right: 'Right',
-      end: 'Right',
-      justify: 'Justify',
-    }[alignmentOverride.horizontal || containerComputed.textAlign] || 'Left';
-  const vertical = {
-    middle: 'Center',
-    center: 'Center',
-    top: 'Top',
-    bottom: 'Bottom',
-  }[alignmentOverride.vertical || containerComputed.verticalAlign];
-  const bordersBySide = new Map(
-    ['Top', 'Right', 'Bottom', 'Left']
-      .map((side) => getSpreadsheetBorder(containerComputed, side))
-      .filter(Boolean)
-      .map((border) => [border.side, border]),
-  );
-  removedBorders.forEach((side) => bordersBySide.delete(side));
-  additionalBorders.forEach((border) => {
-    if (border) bordersBySide.set(border.side, border);
-  });
-  const style = {
-    alignment: {
-      horizontal,
-      vertical,
-      wrap: !['nowrap', 'pre'].includes(containerComputed.whiteSpace),
-    },
-    font: {
-      family: fontFamily,
-      size: Number.isFinite(fontSize)
-        ? Math.max(1, Math.round(fontSize * 0.75 * 100) / 100)
-        : null,
-      bold: Number.isFinite(fontWeight)
-        ? fontWeight >= 600
-        : computed.fontWeight === 'bold',
-      italic: computed.fontStyle === 'italic',
-      underline: String(
-        computed.textDecorationLine || computed.textDecoration || '',
-      ).includes('underline'),
-      color: getSpreadsheetColor(computed.color),
-    },
-    fill:
-      getSpreadsheetColor(computed.backgroundColor) ||
-      getSpreadsheetColor(containerComputed.backgroundColor),
-    borders: Array.from(bordersBySide.values()),
-  };
-  const key = JSON.stringify(style);
-  if (!styleRegistry.byKey.has(key)) {
-    const id = `s${styleRegistry.styles.length + 1}`;
-    styleRegistry.byKey.set(key, id);
-    styleRegistry.styles.push({id, style});
+    .slice(0, 31) || 'Sheet';
+  let candidate = cleaned;
+  let counter = 2;
+  while (usedNames.has(candidate.toLowerCase())) {
+    const suffix = ` (${counter})`;
+    candidate = `${cleaned.slice(0, 31 - suffix.length)}${suffix}`;
+    counter += 1;
   }
-  return styleRegistry.byKey.get(key);
+  usedNames.add(candidate.toLowerCase());
+  return candidate;
 }
 
-function createSpreadsheetStyleXml({id, style}) {
-  const alignmentAttributes = [
-    `ss:Horizontal="${style.alignment.horizontal}"`,
-    ...(style.alignment.vertical
-      ? [`ss:Vertical="${style.alignment.vertical}"`]
-      : []),
-    ...(style.alignment.wrap ? ['ss:WrapText="1"'] : []),
-  ].join(' ');
-  const fontAttributes = [
-    ...(style.font.family
-      ? [`ss:FontName="${escapeSpreadsheetXml(style.font.family)}"`]
-      : []),
-    ...(style.font.size ? [`ss:Size="${style.font.size}"`] : []),
-    ...(style.font.bold ? ['ss:Bold="1"'] : []),
-    ...(style.font.italic ? ['ss:Italic="1"'] : []),
-    ...(style.font.underline ? ['ss:Underline="Single"'] : []),
-    ...(style.font.color ? [`ss:Color="${style.font.color}"`] : []),
-  ].join(' ');
-  const interiorXml = style.fill
-    ? `<Interior ss:Color="${style.fill}" ss:Pattern="Solid"/>`
-    : '';
-  const bordersXml = style.borders.length
-    ? `<Borders>${style.borders
-        .map(
-          (border) =>
-            `<Border ss:Position="${border.side}" ss:LineStyle="${border.lineStyle}" ss:Weight="${border.weight}" ss:Color="${border.color}"/>`,
-        )
-        .join('')}</Borders>`
-    : '';
-  return `<Style ss:ID="${id}"><Alignment ${alignmentAttributes}/><Font ${fontAttributes}/>${interiorXml}${bordersXml}</Style>`;
-}
+function flattenTableRows(sourceTable, exportedTable) {
+  const result = [];
+  const walk = (srcTable, expTable) => {
+    const srcRows = Array.from(srcTable.rows);
+    const expRows = Array.from(expTable.rows);
+    srcRows.forEach((srcRow, rIdx) => {
+      const expRow = expRows[rIdx];
+      if (!expRow) return;
+      const srcCells = Array.from(srcRow.cells);
+      const expCells = Array.from(expRow.cells);
 
-function createSpreadsheetWorksheetXml(
-  sourceTable,
-  exportedTable,
-  sheetName,
-  styleRegistry,
-) {
-  const rows = [];
-  const expandRows = (source, exported) => {
-    const expandedRows = [];
-    const sourceRows = Array.from(source.rows);
-    const exportedRows = Array.from(exported.rows);
-    if (sourceRows.length !== exportedRows.length) {
-      throw new Error(`Không đồng nhất số dòng tại sheet "${sheetName}".`);
-    }
-
-    sourceRows.forEach((sourceRow, rowIndex) => {
-      const sourceCells = Array.from(sourceRow.cells);
-      const exportedCells = Array.from(exportedRows[rowIndex].cells);
-      if (sourceCells.length !== exportedCells.length) {
-        throw new Error(`Không đồng nhất số ô tại sheet "${sheetName}".`);
-      }
-
-      const titleIndex = sourceCells.findIndex((cell) =>
-        cell.classList.contains('dn-header-title'),
-      );
-      if (titleIndex >= 0 && sourceCells.length === 2) {
-        const gateIndex = titleIndex === 0 ? 1 : 0;
-        const titleParts = ['.dn-fwd-name', '.dn-doc-name', '.dn-doc-sub']
-          .map((selector) => ({
-            source: sourceCells[titleIndex].querySelector(selector),
-            exported: exportedCells[titleIndex].querySelector(selector),
-          }))
-          .filter(({source, exported}) => source && exported);
-        const gateLines = getExportCellText(exportedCells[gateIndex])
-          .split('\n')
-          .map((line) => line.trim())
-          .filter(Boolean);
-        const lineCount = Math.max(titleParts.length, gateLines.length);
-        const sourceRowHeight = Number.parseFloat(
-          window.getComputedStyle(sourceRow).height,
-        );
-        const titleContentHeight = titleParts.reduce(
-          (total, part) => total + part.source.getBoundingClientRect().height,
-          0,
-        );
-        const extraHeight =
-          Number.isFinite(sourceRowHeight) &&
-          sourceRowHeight > titleContentHeight
-            ? (sourceRowHeight - titleContentHeight) / lineCount
-            : 0;
-
-        for (let lineIndex = 0; lineIndex < lineCount; lineIndex += 1) {
-          const styleCells = sourceCells.slice();
-          const textOverrides = sourceCells.map(() => undefined);
-          const titlePart = titleParts[lineIndex];
-          if (titlePart) {
-            styleCells[titleIndex] = titlePart.source;
-            textOverrides[titleIndex] = getExportCellText(titlePart.exported);
-          }
-          if (lineIndex === 0) {
-            styleCells[gateIndex] =
-              sourceCells[gateIndex].querySelector('strong') ||
-              sourceCells[gateIndex];
-          }
-          textOverrides[gateIndex] = gateLines[lineIndex] || '';
-          expandedRows.push({
-            sourceRow,
-            sourceCells,
-            exportedCells,
-            styleCells,
-            textOverrides,
-            rowHeightPx: titlePart
-              ? titlePart.source.getBoundingClientRect().height + extraHeight
-              : sourceRowHeight / lineCount,
-            removedBorders: [
-              ...(lineIndex > 0 ? ['Top'] : []),
-              ...(lineIndex < lineCount - 1 ? ['Bottom'] : []),
-            ],
-            alignmentOverrides: {
-              [gateIndex]: {horizontal: 'Left', vertical: 'Top'},
-            },
-            wrappers: [],
-          });
-        }
-        return;
-      }
-
-      if (sourceCells.length === 1) {
-        const sourceNestedTable = sourceCells[0].querySelector('table');
-        const exportedNestedTable = exportedCells[0].querySelector('table');
-        if (sourceNestedTable && exportedNestedTable) {
-          const nestedRows = expandRows(sourceNestedTable, exportedNestedTable);
-          nestedRows.forEach((row, nestedIndex) => {
-            row.wrappers.push({
-              cell: sourceCells[0],
-              nestedTable: sourceNestedTable,
-              first: nestedIndex === 0,
-              last: nestedIndex === nestedRows.length - 1,
-            });
-          });
-          expandedRows.push(...nestedRows);
+      // Expand wrapper rows that host a nested table (info block, operation block, signature table)
+      if (srcCells.length === 1) {
+        const nestedSrc = srcCells[0].querySelector(':scope > table, :scope > div > table');
+        const nestedExp = expCells[0]?.querySelector(':scope > table, :scope > div > table');
+        if (nestedSrc && nestedExp) {
+          walk(nestedSrc, nestedExp);
           return;
         }
       }
 
-      expandedRows.push({sourceRow, sourceCells, exportedCells, wrappers: []});
-    });
-    return expandedRows;
-  };
-  rows.push(...expandRows(sourceTable, exportedTable));
-
-  const boundaries = [];
-  const addBoundary = (position) => {
-    if (Number.isFinite(position)) boundaries.push(position);
-  };
-  const gridHeader = sourceTable.querySelector('tr.dn-grid-header');
-  const rootGridCells = gridHeader ? Array.from(gridHeader.cells) : [];
-  const boundaryCells =
-    rootGridCells.length > 0
-      ? rootGridCells
-      : Array.from(sourceTable.querySelectorAll('td, th'));
-  boundaryCells.forEach((element) => {
-    const rect = element.getBoundingClientRect();
-    addBoundary(rect.left);
-    addBoundary(rect.right);
-  });
-  const sortedBoundaries = boundaries.sort((left, right) => left - right);
-  const columnBoundaries = sortedBoundaries.reduce((unique, boundary) => {
-    if (
-      unique.length === 0 ||
-      Math.abs(boundary - unique[unique.length - 1]) > 0.75
-    ) {
-      unique.push(boundary);
-    }
-    return unique;
-  }, []);
-  if (columnBoundaries.length < 2) {
-    throw new Error(
-      `Không xác định được độ rộng cột tại sheet "${sheetName}".`,
-    );
-  }
-  const getBoundaryIndex = (position) => {
-    let closestIndex = 0;
-    let closestDistance = Infinity;
-    columnBoundaries.forEach((boundary, index) => {
-      const distance = Math.abs(boundary - position);
-      if (distance < closestDistance) {
-        closestIndex = index;
-        closestDistance = distance;
-      }
-    });
-    return closestIndex;
-  };
-  const mapCellRectToRootGrid = (rect, wrappers) => {
-    let left = rect.left;
-    let right = rect.right;
-    wrappers.forEach(({cell, nestedTable}) => {
-      const wrapperRect = cell.getBoundingClientRect();
-      const tableRect = nestedTable.getBoundingClientRect();
-      const tableWidth = tableRect.width || tableRect.right - tableRect.left;
-      if (tableWidth > 0) {
-        left =
-          wrapperRect.left +
-          ((left - tableRect.left) / tableWidth) * wrapperRect.width;
-        right =
-          wrapperRect.left +
-          ((right - tableRect.left) / tableWidth) * wrapperRect.width;
-      }
-    });
-    return {left, right};
-  };
-
-  const occupiedCells = [];
-  const rowsXml = rows.map(
-    (
-      {
-        sourceRow,
-        sourceCells,
-        exportedCells,
-        styleCells,
-        textOverrides,
-        rowHeightPx,
-        removedBorders,
-        alignmentOverrides,
-        wrappers,
-      },
-      rowIndex,
-    ) => {
-      occupiedCells[rowIndex] = occupiedCells[rowIndex] || [];
-      let nextColumnIndex = 0;
-      const orderedSourceCells = sourceCells.slice().sort((left, right) => {
-        const leftRect = mapCellRectToRootGrid(
-          left.getBoundingClientRect(),
-          wrappers,
-        );
-        const rightRect = mapCellRectToRootGrid(
-          right.getBoundingClientRect(),
-          wrappers,
-        );
-        return leftRect.left - rightRect.left;
+      result.push({
+        sourceRow: srcRow,
+        sourceCells: srcCells,
+        exportedCells: expCells,
       });
-      const cellsXml = sourceCells
-        .map((sourceCell, cellIndex) => ({
-          sourceCell,
-          exportedCell: exportedCells[cellIndex],
-          styleCell: styleCells ? styleCells[cellIndex] : sourceCell,
-          textOverride: textOverrides ? textOverrides[cellIndex] : undefined,
-          alignmentOverride: alignmentOverrides
-            ? alignmentOverrides[cellIndex]
-            : undefined,
-          rect: mapCellRectToRootGrid(
-            sourceCell.getBoundingClientRect(),
-            wrappers,
-          ),
-        }))
-        .sort((left, right) => left.rect.left - right.rect.left)
-        .map(
-          ({
-            sourceCell,
-            exportedCell,
-            styleCell,
-            textOverride,
-            alignmentOverride,
-            rect,
-          }) => {
-            let columnIndex = getBoundaryIndex(rect.left);
-            while (occupiedCells[rowIndex][columnIndex]) columnIndex += 1;
-            const rowSpan = Math.max(1, sourceCell.rowSpan || 1);
-            const columnSpan = Math.max(
-              1,
-              getBoundaryIndex(rect.right) - columnIndex,
-            );
-            const additionalBorders = [];
-            wrappers.forEach(({cell: wrapperCell, first, last}) => {
-              const wrapperStyle = window.getComputedStyle(wrapperCell);
-              const isFirstCell = sourceCell === orderedSourceCells[0];
-              const isLastCell =
-                sourceCell ===
-                orderedSourceCells[orderedSourceCells.length - 1];
-              if (first) {
-                additionalBorders.push(
-                  getSpreadsheetBorder(wrapperStyle, 'Top'),
-                );
-              }
-              if (last) {
-                additionalBorders.push(
-                  getSpreadsheetBorder(wrapperStyle, 'Bottom'),
-                );
-              }
-              if (isFirstCell) {
-                additionalBorders.push(
-                  getSpreadsheetBorder(wrapperStyle, 'Left'),
-                );
-              }
-              if (isLastCell) {
-                additionalBorders.push(
-                  getSpreadsheetBorder(wrapperStyle, 'Right'),
-                );
-              }
-            });
-            const styleId = registerSpreadsheetCellStyle(
-              styleCell,
-              styleRegistry,
-              additionalBorders,
-              sourceCell,
-              removedBorders,
-              alignmentOverride,
-            );
-            const indexAttribute =
-              columnIndex === nextColumnIndex
-                ? ''
-                : ` ss:Index="${columnIndex + 1}"`;
-            const mergeAcross =
-              columnSpan > 1 ? ` ss:MergeAcross="${columnSpan - 1}"` : '';
-            const mergeDown =
-              rowSpan > 1 ? ` ss:MergeDown="${rowSpan - 1}"` : '';
-            const cellText =
-              textOverride === undefined
-                ? getExportCellText(exportedCell)
-                : textOverride;
-            const cellXml = `<Cell${indexAttribute} ss:StyleID="${styleId}"${mergeAcross}${mergeDown}><Data ss:Type="String" xml:space="preserve">${escapeSpreadsheetXml(cellText)}</Data></Cell>`;
+    });
+  };
+  walk(sourceTable, exportedTable);
+  return result;
+}
 
-            for (
-              let mergedRow = rowIndex;
-              mergedRow < rowIndex + rowSpan;
-              mergedRow += 1
-            ) {
-              occupiedCells[mergedRow] = occupiedCells[mergedRow] || [];
-              for (
-                let mergedColumn = columnIndex;
-                mergedColumn < columnIndex + columnSpan;
-                mergedColumn += 1
-              ) {
-                occupiedCells[mergedRow][mergedColumn] = true;
-              }
-            }
-            nextColumnIndex = columnIndex + columnSpan;
-            return cellXml;
-          },
-        );
+function resolveTotalColumns(sourceTable) {
+  const cols = sourceTable.querySelectorAll(':scope > colgroup > col');
+  if (cols.length > 0) return cols.length;
+  let maxCols = 0;
+  Array.from(sourceTable.rows).forEach((row) => {
+    let sum = 0;
+    Array.from(row.cells).forEach((cell) => {
+      sum += cell.colSpan || 1;
+    });
+    if (sum > maxCols) maxCols = sum;
+  });
+  return Math.max(1, maxCols);
+}
 
-      const rowHeight =
-        rowHeightPx ??
-        Number.parseFloat(window.getComputedStyle(sourceRow).height);
-      const heightAttribute =
-        Number.isFinite(rowHeight) && rowHeight > 0
-          ? ` ss:Height="${Math.round(rowHeight * 0.75 * 100) / 100}"`
-          : '';
-      return `<Row${heightAttribute}>${cellsXml.join('')}</Row>`;
+function applyCellStyleFromDom(excelCell, domCell, containerCell = domCell) {
+  const cs = window.getComputedStyle(domCell);
+  const ccs =
+    containerCell === domCell ? cs : window.getComputedStyle(containerCell);
+
+  const fontSizePx = Number.parseFloat(cs.fontSize);
+  const fontSizePt = Number.isFinite(fontSizePx)
+    ? Math.max(8, Math.round(fontSizePx * 0.75 * 10) / 10)
+    : 10;
+  const fontFamilyRaw = String(cs.fontFamily || 'Times New Roman')
+    .split(',')[0]
+    .replace(/["']/g, '')
+    .trim();
+  const fontColor = rgbStringToArgb(cs.color) || 'FF000000';
+  const fontWeight = Number.parseInt(cs.fontWeight, 10);
+  const isBold =
+    cs.fontWeight === 'bold' || (Number.isFinite(fontWeight) && fontWeight >= 600);
+  const isItalic = cs.fontStyle === 'italic';
+  const isUnderline = String(cs.textDecorationLine || '').includes('underline');
+
+  excelCell.font = {
+    name: fontFamilyRaw || 'Times New Roman',
+    size: fontSizePt,
+    bold: isBold,
+    italic: isItalic,
+    underline: isUnderline,
+    color: {argb: fontColor},
+  };
+
+  const bgArgb =
+    rgbStringToArgb(cs.backgroundColor) || rgbStringToArgb(ccs.backgroundColor);
+  if (bgArgb && bgArgb !== 'FFFFFFFF') {
+    excelCell.fill = {
+      type: 'pattern',
+      pattern: 'solid',
+      fgColor: {argb: bgArgb},
+    };
+  }
+
+  let horizontal = 'left';
+  if (cs.textAlign === 'center') horizontal = 'center';
+  else if (cs.textAlign === 'right' || cs.textAlign === 'end') horizontal = 'right';
+
+  let vertical = 'middle';
+  if (ccs.verticalAlign === 'top') vertical = 'top';
+  else if (ccs.verticalAlign === 'bottom') vertical = 'bottom';
+
+  excelCell.alignment = {
+    horizontal,
+    vertical,
+    wrapText: true,
+  };
+
+  const border = {
+    top: cssBorderToExcel(ccs, 'Top'),
+    bottom: cssBorderToExcel(ccs, 'Bottom'),
+    left: cssBorderToExcel(ccs, 'Left'),
+    right: cssBorderToExcel(ccs, 'Right'),
+  };
+  if (border.top || border.bottom || border.left || border.right) {
+    excelCell.border = border;
+  }
+}
+
+export function appendTripWorksheet(
+  workbook,
+  sourceTable,
+  exportedTable,
+  sheetName,
+) {
+  const ws = workbook.addWorksheet(sheetName, {
+    pageSetup: {
+      paperSize: 9, // A4
+      orientation: 'landscape',
+      fitToPage: true,
+      fitToWidth: 1,
+      fitToHeight: 0,
+      margins: {
+        left: 0.25,
+        right: 0.25,
+        top: 0.4,
+        bottom: 0.4,
+        header: 0.2,
+        footer: 0.2,
+      },
     },
+  });
+
+  const totalCols = resolveTotalColumns(sourceTable);
+  const colElements = Array.from(
+    sourceTable.querySelectorAll(':scope > colgroup > col'),
   );
+  const widthPercents = colElements.map((col) => {
+    const m = String(col.style.width || '').match(/([\d.]+)%/);
+    return m ? Number(m[1]) : 100 / totalCols;
+  });
+  const totalWidthUnits = 138;
+  ws.columns = Array.from({length: totalCols}, (_, idx) => {
+    const pct = widthPercents[idx] ?? 100 / totalCols;
+    return {width: Math.max(6, Math.round((pct / 100) * totalWidthUnits * 10) / 10)};
+  });
 
-  const columnsXml = columnBoundaries
-    .slice(1)
-    .map((boundary, index) => {
-      const width = boundary - columnBoundaries[index];
-      return `<Column ss:Width="${Math.round(width * 0.75 * 100) / 100}"/>`;
-    })
-    .join('');
+  const rows = flattenTableRows(sourceTable, exportedTable);
+  const occupied = new Set(); // `${r}:${c}` 1-indexed
 
-  return `<Worksheet ss:Name="${escapeSpreadsheetXml(sheetName)}"><Table ss:ExpandedColumnCount="${columnBoundaries.length - 1}" ss:ExpandedRowCount="${rowsXml.length}">${columnsXml}${rowsXml.join('')}</Table></Worksheet>`;
-}
+  let excelRowIdx = 1;
+  rows.forEach(({sourceRow, sourceCells, exportedCells}) => {
+    // Compute column span allocation for nested tables (e.g., 4-col op/signature table inside totalCols)
+    const rawSpanSum = sourceCells.reduce((s, cell) => s + (cell.colSpan || 1), 0);
+    const scaleFactor =
+      rawSpanSum > 0 && rawSpanSum !== totalCols ? totalCols / rawSpanSum : 1;
 
-function getSpreadsheetColumnName(columnIndex) {
-  let name = '';
-  let index = columnIndex + 1;
-  while (index > 0) {
-    const remainder = (index - 1) % 26;
-    name = String.fromCharCode(65 + remainder) + name;
-    index = Math.floor((index - 1) / 26);
-  }
-  return name;
-}
+    let colCursor = 1;
+    let allocated = 0;
 
-function getSpreadsheetXmlAttribute(attributes, name) {
-  const match = attributes.match(new RegExp(`(?:^|\\s)ss:${name}="([^"]*)"`));
-  return match ? match[1] : '';
-}
-
-function decodeSpreadsheetXml(value) {
-  const entities = {
-    '&lt;': '<',
-    '&gt;': '>',
-    '&quot;': '"',
-    '&apos;': "'",
-    '&amp;': '&',
-  };
-  return value.replace(
-    /&(?:lt|gt|quot|apos|amp);/g,
-    (entity) => entities[entity],
-  );
-}
-
-function registerXlsxBorderStyle(styleRegistry, styleIndex, visibleSides) {
-  const original = styleRegistry.styles[styleIndex - 1];
-  if (!original) return styleIndex;
-  const sides = new Set(visibleSides);
-  const style = {
-    ...original.style,
-    borders: original.style.borders.filter((border) =>
-      sides.has(border.side.toLowerCase()),
-    ),
-  };
-  const key = JSON.stringify(style);
-  let styleId = styleRegistry.byKey.get(key);
-  if (!styleId) {
-    styleId = `s${styleRegistry.styles.length + 1}`;
-    styleRegistry.byKey.set(key, styleId);
-    styleRegistry.styles.push({id: styleId, style});
-  }
-  return Number(styleId.slice(1));
-}
-
-function createXlsxWorksheetXml(spreadsheetXml, styleRegistry) {
-  const worksheetMatch = spreadsheetXml.match(
-    /<Worksheet\b([^>]*)><Table\b([^>]*)>([\s\S]*?)<\/Table><\/Worksheet>/,
-  );
-  if (!worksheetMatch) {
-    throw new Error('Không thể đọc cấu trúc sheet để tạo file XLSX.');
-  }
-
-  const worksheetName = decodeSpreadsheetXml(
-    getSpreadsheetXmlAttribute(worksheetMatch[1], 'Name'),
-  );
-  const tableContent = worksheetMatch[3];
-  const columns = [];
-  const columnPattern = /<Column\b([^>]*)\/>/g;
-  let columnMatch;
-  while ((columnMatch = columnPattern.exec(tableContent))) {
-    const widthPoints = Number(
-      getSpreadsheetXmlAttribute(columnMatch[1], 'Width'),
+    // Special split for the top header title + gate box row
+    const titleCellIdx = sourceCells.findIndex((c) =>
+      c.classList.contains('dn-header-title'),
     );
-    if (Number.isFinite(widthPoints) && widthPoints > 0) {
-      const widthPixels = widthPoints / 0.75;
-      columns.push(
-        `<col min="${columns.length + 1}" max="${columns.length + 1}" width="${Math.max(0.1, (widthPixels - 5) / 7).toFixed(2)}" customWidth="1"/>`,
-      );
-    } else {
-      columns.push(
-        `<col min="${columns.length + 1}" max="${columns.length + 1}" width="8.43"/>`,
-      );
-    }
-  }
+    if (titleCellIdx >= 0 && sourceCells.length === 2) {
+      const gateCellIdx = titleCellIdx === 0 ? 1 : 0;
+      const titleParts = ['.dn-fwd-name', '.dn-doc-name', '.dn-doc-sub']
+        .map((sel) => ({
+          src: sourceCells[titleCellIdx].querySelector(sel),
+          exp: exportedCells[titleCellIdx].querySelector(sel),
+        }))
+        .filter((p) => p.src && p.exp);
+      const gateLines = readCellText(exportedCells[gateCellIdx])
+        .split('\n')
+        .map((l) => l.trim())
+        .filter(Boolean);
+      const lineCount = Math.max(titleParts.length, gateLines.length, 1);
 
-  const merges = [];
-  const rows = [];
-  const images = [];
-  const scheduledCells = new Map();
-  let maxColumn = columns.length;
-  let rowIndex = 0;
-  const rowPattern = /<Row\b([^>]*)>([\s\S]*?)<\/Row>/g;
-  let rowMatch;
-  while ((rowMatch = rowPattern.exec(tableContent))) {
-    rowIndex += 1;
-    let columnIndex = 0;
-    const cells = scheduledCells.get(rowIndex) || [];
-    const cellPattern =
-      /<Cell\b([^>]*)><Data\b[^>]*>([\s\S]*?)<\/Data><\/Cell>/g;
-    let cellMatch;
-    while ((cellMatch = cellPattern.exec(rowMatch[2]))) {
-      const attributes = cellMatch[1];
-      const explicitIndex = Number(
-        getSpreadsheetXmlAttribute(attributes, 'Index'),
-      );
-      if (explicitIndex > 0) columnIndex = explicitIndex - 1;
+      const titleColSpan = Math.max(1, totalCols - 2);
+      const startRow = excelRowIdx;
 
-      const mergeAcross =
-        Number(getSpreadsheetXmlAttribute(attributes, 'MergeAcross')) || 0;
-      const mergeDown =
-        Number(getSpreadsheetXmlAttribute(attributes, 'MergeDown')) || 0;
-      const styleId = getSpreadsheetXmlAttribute(attributes, 'StyleID');
-      const styleIndex = Number(styleId.replace(/^s/, '')) || 0;
-      const cellReference = `${getSpreadsheetColumnName(columnIndex)}${rowIndex}`;
-      let cellText = decodeSpreadsheetXml(cellMatch[2]);
-      const signaturePrefix = '__DELIVERY_SIGNATURE__data:image/png;base64,';
-      if (cellText.startsWith(signaturePrefix)) {
-        const base64 = cellText.slice(signaturePrefix.length);
-        const binary = window.atob(base64);
-        const bytes = new Uint8Array(binary.length);
-        for (let byteIndex = 0; byteIndex < binary.length; byteIndex += 1) {
-          bytes[byteIndex] = binary.charCodeAt(byteIndex);
+      for (let i = 0; i < lineCount; i += 1) {
+        const row = ws.getRow(startRow + i);
+        const tCell = row.getCell(1);
+        const tPart = titleParts[i];
+        tCell.value = tPart ? readCellText(tPart.exp) : '';
+        applyCellStyleFromDom(
+          tCell,
+          tPart ? tPart.src : sourceCells[titleCellIdx],
+          sourceCells[titleCellIdx],
+        );
+        // Clean interior horizontal lines of the header title block
+        tCell.border = {
+          top: i === 0 ? {style: 'medium', color: {argb: 'FF000000'}} : undefined,
+          bottom:
+            i === lineCount - 1
+              ? {style: 'thin', color: {argb: 'FF000000'}}
+              : undefined,
+          left: {style: 'medium', color: {argb: 'FF000000'}},
+          right: {style: 'thin', color: {argb: 'FF000000'}},
+        };
+        if (titleColSpan > 1) {
+          ws.mergeCells(startRow + i, 1, startRow + i, titleColSpan);
         }
-        images.push({
-          row: rowIndex - 1,
-          column: columnIndex,
-          rowSpan: mergeDown + 1,
-          columnSpan: mergeAcross + 1,
-          bytes,
-        });
-        cellText = '';
+
+        const gStart = titleColSpan + 1;
+        const gCell = row.getCell(gStart);
+        gCell.value = gateLines[i] || '';
+        applyCellStyleFromDom(
+          gCell,
+          i === 0
+            ? sourceCells[gateCellIdx].querySelector('strong') ||
+                sourceCells[gateCellIdx]
+            : sourceCells[gateCellIdx],
+          sourceCells[gateCellIdx],
+        );
+        gCell.alignment = {
+          horizontal: 'left',
+          vertical: 'middle',
+          wrapText: true,
+        };
+        gCell.border = {
+          top: i === 0 ? {style: 'medium', color: {argb: 'FF000000'}} : undefined,
+          bottom:
+            i === lineCount - 1
+              ? {style: 'thin', color: {argb: 'FF000000'}}
+              : undefined,
+          left: {style: 'thin', color: {argb: 'FF000000'}},
+          right: {style: 'medium', color: {argb: 'FF000000'}},
+        };
+        if (totalCols > gStart) {
+          ws.mergeCells(startRow + i, gStart, startRow + i, totalCols);
+        }
+        row.height = i === 0 ? 28 : 19;
       }
-      if (mergeAcross > 0 || mergeDown > 0) {
-        const endReference = `${getSpreadsheetColumnName(columnIndex + mergeAcross)}${rowIndex + mergeDown}`;
-        merges.push(`<mergeCell ref="${cellReference}:${endReference}"/>`);
-        for (let mergedRow = 0; mergedRow <= mergeDown; mergedRow += 1) {
-          for (
-            let mergedColumn = 0;
-            mergedColumn <= mergeAcross;
-            mergedColumn += 1
-          ) {
-            const visibleSides = [
-              ...(mergedRow === 0 ? ['top'] : []),
-              ...(mergedRow === mergeDown ? ['bottom'] : []),
-              ...(mergedColumn === 0 ? ['left'] : []),
-              ...(mergedColumn === mergeAcross ? ['right'] : []),
-            ];
-            const cellStyleIndex = registerXlsxBorderStyle(
-              styleRegistry,
-              styleIndex,
-              visibleSides,
-            );
-            const mergedCellReference = `${getSpreadsheetColumnName(columnIndex + mergedColumn)}${rowIndex + mergedRow}`;
-            const cellXml =
-              mergedRow === 0 && mergedColumn === 0
-                ? `<c r="${mergedCellReference}" s="${cellStyleIndex}" t="inlineStr"><is><t xml:space="preserve">${escapeSpreadsheetXml(cellText)}</t></is></c>`
-                : `<c r="${mergedCellReference}" s="${cellStyleIndex}"/>`;
-            const targetRow = rowIndex + mergedRow;
-            if (targetRow === rowIndex) {
-              cells.push({
-                columnIndex: columnIndex + mergedColumn,
-                xml: cellXml,
-              });
-            } else {
-              const targetCells = scheduledCells.get(targetRow) || [];
-              targetCells.push({
-                columnIndex: columnIndex + mergedColumn,
-                xml: cellXml,
-              });
-              scheduledCells.set(targetRow, targetCells);
+      excelRowIdx += lineCount;
+      return;
+    }
+
+    const row = ws.getRow(excelRowIdx);
+    const srcHeight = Number.parseFloat(window.getComputedStyle(sourceRow).height);
+    if (Number.isFinite(srcHeight) && srcHeight > 0) {
+      row.height = Math.max(18, Math.round(srcHeight * 0.78 * 10) / 10);
+    }
+
+    sourceCells.forEach((srcCell, cIdx) => {
+      while (occupied.has(`${excelRowIdx}:${colCursor}`) && colCursor <= totalCols) {
+        colCursor += 1;
+      }
+      if (colCursor > totalCols) return;
+
+      const isLast = cIdx === sourceCells.length - 1;
+      const rawSpan = srcCell.colSpan || 1;
+      const span =
+        scaleFactor === 1
+          ? Math.min(rawSpan, totalCols - colCursor + 1)
+          : isLast
+            ? Math.max(1, totalCols - allocated)
+            : Math.max(1, Math.round(rawSpan * scaleFactor));
+
+      const rSpan = Math.max(1, srcCell.rowSpan || 1);
+      const endCol = Math.min(totalCols, colCursor + span - 1);
+      const endRow = excelRowIdx + rSpan - 1;
+
+      const expCell = exportedCells[cIdx] || srcCell;
+      const targetCell = row.getCell(colCursor);
+
+      const sigImg = expCell.querySelector('.dn-signature-image');
+      if (sigImg && sigImg.src.startsWith('data:image/png;base64,')) {
+        const base64 = sigImg.src.split(',')[1];
+        const imageId = workbook.addImage({
+          base64,
+          extension: 'png',
+        });
+        ws.addImage(imageId, {
+          tl: {col: colCursor - 1 + 0.08, row: excelRowIdx - 1 + 0.12},
+          ext: {width: 140, height: 52},
+        });
+        targetCell.value = '';
+      } else {
+        targetCell.value = readCellText(expCell);
+      }
+
+      applyCellStyleFromDom(targetCell, srcCell, srcCell);
+
+      if (endCol > colCursor || endRow > excelRowIdx) {
+        ws.mergeCells(excelRowIdx, colCursor, endRow, endCol);
+        for (let r = excelRowIdx; r <= endRow; r += 1) {
+          for (let c = colCursor; c <= endCol; c += 1) {
+            if (r !== excelRowIdx || c !== colCursor) {
+              occupied.add(`${r}:${c}`);
             }
           }
         }
-      } else {
-        cells.push({
-          columnIndex,
-          xml: `<c r="${cellReference}" s="${styleIndex}" t="inlineStr"><is><t xml:space="preserve">${escapeSpreadsheetXml(cellText)}</t></is></c>`,
-        });
       }
 
-      columnIndex += mergeAcross + 1;
-      maxColumn = Math.max(maxColumn, columnIndex);
-    }
-
-    const rowHeight = Number(getSpreadsheetXmlAttribute(rowMatch[1], 'Height'));
-    const heightAttribute =
-      Number.isFinite(rowHeight) && rowHeight > 0
-        ? ` ht="${rowHeight}" customHeight="1"`
-        : '';
-    rows.push(
-      `<row r="${rowIndex}"${heightAttribute}>${cells
-        .sort((left, right) => left.columnIndex - right.columnIndex)
-        .map((cell) => cell.xml)
-        .join('')}</row>`,
-    );
-  }
-
-  const maxRow = Math.max(rowIndex, 1);
-  const dimension = `A1:${getSpreadsheetColumnName(Math.max(maxColumn - 1, 0))}${maxRow}`;
-  const columnsXml = columns.length ? `<cols>${columns.join('')}</cols>` : '';
-  const mergesXml = merges.length
-    ? `<mergeCells count="${merges.length}">${merges.join('')}</mergeCells>`
-    : '';
-  const drawingXml = images.length ? '<drawing r:id="rId1"/>' : '';
-  const relationshipNamespace = images.length
-    ? ' xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
-    : '';
-  const worksheet = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"${relationshipNamespace}><dimension ref="${dimension}"/><sheetViews><sheetView workbookViewId="0"/></sheetViews><sheetFormatPr defaultRowHeight="15"/>${columnsXml}<sheetData>${rows.join('')}</sheetData>${mergesXml}<pageMargins left="0.25" right="0.25" top="0.5" bottom="0.5" header="0.2" footer="0.2"/>${drawingXml}</worksheet>`;
-  return {name: worksheetName, xml: worksheet, images};
-}
-
-function createXlsxStylesXml(styleRegistry) {
-  const defaultFont =
-    '<font><sz val="11"/><color theme="1"/><name val="Calibri"/><family val="2"/></font>';
-  const fonts = [defaultFont];
-  const fills = [
-    '<fill><patternFill patternType="none"/></fill>',
-    '<fill><patternFill patternType="gray125"/></fill>',
-  ];
-  const borders = [
-    '<border><left/><right/><top/><bottom/><diagonal/></border>',
-  ];
-  const cellFormats = [
-    '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>',
-  ];
-
-  styleRegistry.styles.forEach(({style}, index) => {
-    const fontColor = style.font.color
-      ? `<color rgb="FF${style.font.color.slice(1)}"/>`
-      : '';
-    fonts.push(
-      `<font>${style.font.bold ? '<b/>' : ''}${style.font.italic ? '<i/>' : ''}${style.font.underline ? '<u/>' : ''}${style.font.size ? `<sz val="${style.font.size}"/>` : ''}${fontColor}<name val="${escapeSpreadsheetXml(style.font.family || 'Arial')}"/></font>`,
-    );
-
-    let fillId = 0;
-    if (style.fill) {
-      fillId = fills.length;
-      fills.push(
-        `<fill><patternFill patternType="solid"><fgColor rgb="FF${style.fill.slice(1)}"/><bgColor indexed="64"/></patternFill></fill>`,
-      );
-    }
-
-    const bordersBySide = new Map(
-      style.borders.map((border) => [border.side.toLowerCase(), border]),
-    );
-    const borderXml = ['left', 'right', 'top', 'bottom']
-      .map((side) => {
-        const border = bordersBySide.get(side);
-        if (!border) return `<${side}/>`;
-        const lineStyle =
-          border.lineStyle === 'Double'
-            ? 'double'
-            : border.lineStyle === 'Dash'
-              ? 'dashed'
-              : border.lineStyle === 'Dot'
-                ? 'dotted'
-                : border.weight >= 2.5
-                  ? 'thick'
-                  : border.weight >= 1.5
-                    ? 'medium'
-                    : 'thin';
-        return `<${side} style="${lineStyle}"><color rgb="FF${border.color.slice(1)}"/></${side}>`;
-      })
-      .join('');
-    const borderId = borders.length;
-    borders.push(`<border>${borderXml}<diagonal/></border>`);
-
-    const horizontal = style.alignment.horizontal.toLowerCase();
-    const vertical =
-      style.alignment.vertical === 'Center'
-        ? 'center'
-        : style.alignment.vertical
-          ? style.alignment.vertical.toLowerCase()
-          : '';
-    const alignment = [
-      `horizontal="${horizontal}"`,
-      ...(vertical ? [`vertical="${vertical}"`] : []),
-      ...(style.alignment.wrap ? ['wrapText="1"'] : []),
-    ].join(' ');
-    cellFormats.push(
-      `<xf numFmtId="0" fontId="${index + 1}" fillId="${fillId}" borderId="${borderId}" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment ${alignment}/></xf>`,
-    );
-  });
-
-  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="${fonts.length}">${fonts.join('')}</fonts><fills count="${fills.length}">${fills.join('')}</fills><borders count="${borders.length}">${borders.join('')}</borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="${cellFormats.length}">${cellFormats.join('')}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
-}
-
-function createStoredZip(files) {
-  const encoder = new TextEncoder();
-  const crc32 = (bytes) => {
-    let crc = 0xffffffff;
-    bytes.forEach((byte) => {
-      crc ^= byte;
-      for (let bit = 0; bit < 8; bit += 1) {
-        crc = crc & 1 ? (crc >>> 1) ^ 0xedb88320 : crc >>> 1;
-      }
+      allocated += endCol - colCursor + 1;
+      colCursor = endCol + 1;
     });
-    return (crc ^ 0xffffffff) >>> 0;
-  };
-  const write16 = (view, offset, value) => view.setUint16(offset, value, true);
-  const write32 = (view, offset, value) => view.setUint32(offset, value, true);
-  const localParts = [];
-  const centralParts = [];
-  let localOffset = 0;
 
-  files.forEach(({name, content}) => {
-    const nameBytes = encoder.encode(name);
-    const dataBytes =
-      content instanceof Uint8Array ? content : encoder.encode(content);
-    const checksum = crc32(dataBytes);
-    const localHeader = new Uint8Array(30 + nameBytes.length);
-    const localView = new DataView(localHeader.buffer);
-    write32(localView, 0, 0x04034b50);
-    write16(localView, 4, 20);
-    write16(localView, 6, 0x0800);
-    write16(localView, 8, 0);
-    write32(localView, 14, checksum);
-    write32(localView, 18, dataBytes.length);
-    write32(localView, 22, dataBytes.length);
-    write16(localView, 26, nameBytes.length);
-    localHeader.set(nameBytes, 30);
-    localParts.push(localHeader, dataBytes);
-
-    const centralHeader = new Uint8Array(46 + nameBytes.length);
-    const centralView = new DataView(centralHeader.buffer);
-    write32(centralView, 0, 0x02014b50);
-    write16(centralView, 4, 20);
-    write16(centralView, 6, 20);
-    write16(centralView, 8, 0x0800);
-    write16(centralView, 10, 0);
-    write32(centralView, 16, checksum);
-    write32(centralView, 20, dataBytes.length);
-    write32(centralView, 24, dataBytes.length);
-    write16(centralView, 28, nameBytes.length);
-    write32(centralView, 42, localOffset);
-    centralHeader.set(nameBytes, 46);
-    centralParts.push(centralHeader);
-    localOffset += localHeader.length + dataBytes.length;
+    excelRowIdx += 1;
   });
 
-  const centralSize = centralParts.reduce(
-    (total, part) => total + part.length,
-    0,
-  );
-  const endRecord = new Uint8Array(22);
-  const endView = new DataView(endRecord.buffer);
-  write32(endView, 0, 0x06054b50);
-  write16(endView, 8, files.length);
-  write16(endView, 10, files.length);
-  write32(endView, 12, centralSize);
-  write32(endView, 16, localOffset);
-  const parts = [...localParts, ...centralParts, endRecord];
-  const zipData = new Uint8Array(
-    parts.reduce((total, part) => total + part.length, 0),
-  );
-  let zipOffset = 0;
-  parts.forEach((part) => {
-    zipData.set(part, zipOffset);
-    zipOffset += part.length;
-  });
-  return zipData;
+  return ws;
 }
 
-function createXlsxWorkbookData(worksheetsXml, styleRegistry) {
-  const worksheets = worksheetsXml.map((worksheetXml) =>
-    createXlsxWorksheetXml(worksheetXml, styleRegistry),
-  );
-  let nextImageId = 1;
-  worksheets.forEach((worksheet, sheetIndex) => {
-    worksheet.images.forEach((image, imageIndex) => {
-      image.relationshipId = `rId${imageIndex + 1}`;
-      image.mediaName = `image${nextImageId}.png`;
-      nextImageId += 1;
-    });
-  });
-  const workbookRelationships = worksheets
-    .map(
-      (_, index) =>
-        `<Relationship Id="rId${index + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${index + 1}.xml"/>`,
-    )
-    .join('');
-  const workbookSheets = worksheets
-    .map(
-      (worksheet, index) =>
-        `<sheet name="${escapeSpreadsheetXml(worksheet.name)}" sheetId="${index + 1}" r:id="rId${index + 1}"/>`,
-    )
-    .join('');
-  const contentTypes = [
-    '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>',
-    '<Default Extension="xml" ContentType="application/xml"/>',
-    ...(nextImageId > 1
-      ? ['<Default Extension="png" ContentType="image/png"/>']
-      : []),
-    '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>',
-    '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>',
-    ...worksheets.map(
-      (_, index) =>
-        `<Override PartName="/xl/worksheets/sheet${index + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`,
-    ),
-    ...worksheets
-      .map((worksheet, index) =>
-        worksheet.images.length
-          ? `<Override PartName="/xl/drawings/drawing${index + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>`
-          : '',
-      )
-      .filter(Boolean),
-  ].join('');
-  const files = [
-    {
-      name: '[Content_Types].xml',
-      content: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">${contentTypes}</Types>`,
-    },
-    {
-      name: '_rels/.rels',
-      content:
-        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>',
-    },
-    {
-      name: 'xl/workbook.xml',
-      content: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${workbookSheets}</sheets></workbook>`,
-    },
-    {
-      name: 'xl/_rels/workbook.xml.rels',
-      content: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${workbookRelationships}<Relationship Id="rId${worksheets.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`,
-    },
-    {
-      name: 'xl/styles.xml',
-      content: createXlsxStylesXml(styleRegistry),
-    },
-    ...worksheets.map((worksheet, index) => ({
-      name: `xl/worksheets/sheet${index + 1}.xml`,
-      content: worksheet.xml,
-    })),
-    ...worksheets.flatMap((worksheet, index) => {
-      if (worksheet.images.length === 0) return [];
-      const drawingRelationships = worksheet.images
-        .map(
-          (image) =>
-            `<Relationship Id="${image.relationshipId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/${image.mediaName}"/>`,
-        )
-        .join('');
-      const worksheetRelationship = {
-        name: `xl/worksheets/_rels/sheet${index + 1}.xml.rels`,
-        content: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing${index + 1}.xml"/></Relationships>`,
-      };
-      const drawing = {
-        name: `xl/drawings/drawing${index + 1}.xml`,
-        content: createXlsxDrawingXml(worksheet.images),
-      };
-      const drawingRelationship = {
-        name: `xl/drawings/_rels/drawing${index + 1}.xml.rels`,
-        content: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${drawingRelationships}</Relationships>`,
-      };
-      const media = worksheet.images.map((image) => ({
-        name: `xl/media/${image.mediaName}`,
-        content: image.bytes,
-      }));
-      return [worksheetRelationship, drawing, drawingRelationship, ...media];
-    }),
-  ];
-  return createStoredZip(files);
-}
-
-function createXlsxDrawingXml(images) {
-  const anchors = images
-    .map(
-      (image, index) =>
-        `<xdr:twoCellAnchor editAs="oneCell"><xdr:from><xdr:col>${image.column}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${image.row}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:to><xdr:col>${image.column + image.columnSpan}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${image.row + image.rowSpan}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to><xdr:pic><xdr:nvPicPr><xdr:cNvPr id="${index + 1}" name="Warehouse Signature ${index + 1}"/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr><xdr:blipFill><a:blip r:embed="${image.relationshipId}"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic><xdr:clientData/></xdr:twoCellAnchor>`,
-    )
-    .join('');
-  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">${anchors}</xdr:wsDr>`;
-}
-
-function getUniqueWorksheetName(name, usedNames) {
-  const invalidCharacters = ['\\', '/', '?', '*', '[', ']', ':'];
-  let baseName = Array.from(String(name || 'Sheet'))
-    .map((character) =>
-      invalidCharacters.includes(character) ? ' ' : character,
-    )
-    .join('')
-    .replace(/^'+|'+$/g, '')
-    .trim()
-    .slice(0, 31);
-  if (!baseName) baseName = 'Sheet';
-
-  let worksheetName = baseName;
-  let suffixNumber = 2;
-  while (usedNames.has(worksheetName.toLowerCase())) {
-    const suffix = ` (${suffixNumber})`;
-    worksheetName = `${baseName.slice(0, 31 - suffix.length)}${suffix}`;
-    suffixNumber += 1;
-  }
-  usedNames.add(worksheetName.toLowerCase());
-  return worksheetName;
-}
-
-
-function collectExportedStyles() {
-  return Array.from(document.styleSheets)
-    .map((sheet) => {
-      try {
-        return Array.from(sheet.cssRules)
-          .map((rule) => rule.cssText)
-          .join('\n');
-      } catch {
-        return '';
-      }
-    })
-    .filter(Boolean)
-    .join('\n');
-}
-
-export function exportTripPaperToXls(trip, paperElement) {
-  if (!trip || !paperElement) {
-    throw new Error('Không tìm thấy biên bản để xuất.');
-  }
-  const fileName = `{trip.forwarder.replace(/\s+/g, '_')}_BBGH_{trip.sheetTab.replace(/\s+/g, '_')}.xls`;
-  const exportedPaper = cloneTripPaperForExport(trip, paperElement);
-  const exportedStyles = collectExportedStyles();
-  const htmlDoc = `
-    <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel">
-      <head>
-        <meta charset="UTF-8" />
-        <style>{exportedStyles}</style>
-      </head>
-      <body>
-        <div class="delivery-note-paper">{exportedPaper.innerHTML}</div>
-      </body>
-    </html>
-  `;
-  const blob = new Blob([htmlDoc], {
-    type: 'application/vnd.ms-excel;charset=utf-8',
+function triggerDownload(buffer, fileName) {
+  const blob = new Blob([buffer], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
@@ -1073,12 +408,42 @@ export function exportTripPaperToXls(trip, paperElement) {
   link.click();
   link.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export async function exportTripPaperToXlsx(trip, paperElement) {
+  if (!trip || !paperElement) {
+    throw new Error('Không tìm thấy biên bản để xuất.');
+  }
+  const sourceTable = paperElement.querySelector('table.dn-table');
+  const exportedPaper = cloneTripPaperForExport(trip, paperElement);
+  const exportedTable = exportedPaper.querySelector('table.dn-table');
+  if (!sourceTable || !exportedTable) {
+    throw new Error('Không tìm thấy bảng biên bản hợp lệ để xuất.');
+  }
+
+  const workbook = new ExcelJS.Workbook();
+  workbook.creator = 'DeliveryHub';
+  workbook.created = new Date();
+  const sheetName = getUniqueWorksheetName(trip.sheetTab || 'BBGH', new Set());
+  appendTripWorksheet(workbook, sourceTable, exportedTable, sheetName);
+
+  const safeForwarder = trip.forwarder
+    .replace(/[<>:"/\\|?*]/g, '_')
+    .replace(/\s+/g, '_');
+  const safeTab = String(trip.sheetTab || 'BBGH')
+    .replace(/[<>:"/\\|?*]/g, '_')
+    .replace(/\s+/g, '_');
+  const fileName = `${safeForwarder}_BBGH_${safeTab}.xlsx`;
+
+  const buffer = await workbook.xlsx.writeBuffer();
+  triggerDownload(buffer, fileName);
   return fileName;
 }
 
-export {
-  cloneTripPaperForExport,
-  createSpreadsheetWorksheetXml,
-  createXlsxWorkbookData,
-  getUniqueWorksheetName,
-};
+export async function exportWorkbookBufferAndDownload(workbook, fileName) {
+  const buffer = await workbook.xlsx.writeBuffer();
+  triggerDownload(buffer, fileName);
+  return fileName;
+}
+
+export {ExcelJS, cloneTripPaperForExport};

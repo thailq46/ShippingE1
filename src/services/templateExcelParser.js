@@ -1,3 +1,4 @@
+import ExcelJS from 'exceljs';
 import * as XLSX from 'xlsx';
 import {
   DEFAULT_DELIVERER_ADDRESS,
@@ -49,66 +50,22 @@ function mapHeaderToKey(headerLabel) {
   return 'custom';
 }
 
-function expandMergedGrid(worksheet) {
-  const ref = worksheet['!ref'];
-  if (!ref) return {grid: [], range: {s: {r: 0, c: 0}, e: {r: 0, c: 0}}};
-  const range = XLSX.utils.decode_range(ref);
-  const rowCount = Math.min(range.e.r - range.s.r + 1, 120);
-  const colCount = Math.min(range.e.c - range.s.c + 1, 30);
-
-  const grid = Array.from({length: rowCount}, () =>
-    Array.from({length: colCount}, () => ''),
-  );
-
-  for (let r = 0; r < rowCount; r += 1) {
-    for (let c = 0; c < colCount; c += 1) {
-      const addr = XLSX.utils.encode_cell({r: range.s.r + r, c: range.s.c + c});
-      const cell = worksheet[addr];
-      if (cell) {
-        const val = cell.w != null ? cell.w : cell.v;
-        grid[r][c] = cleanText(val);
-      }
-    }
+function extractExcelJsCellText(cellValue) {
+  if (cellValue == null) return '';
+  if (typeof cellValue === 'string' || typeof cellValue === 'number') {
+    return cleanText(cellValue);
   }
-
-  // Record merged cell anchors so headers/labels propagate safely
-  const mergeMap = new Map();
-  (worksheet['!merges'] || []).forEach((merge) => {
-    const startR = merge.s.r - range.s.r;
-    const startC = merge.s.c - range.s.c;
-    const endR = merge.e.r - range.s.r;
-    const endC = merge.e.c - range.s.c;
-    if (startR < 0 || startC < 0 || startR >= rowCount || startC >= colCount) {
-      return;
+  if (cellValue instanceof Date) {
+    return cleanText(cellValue.toLocaleDateString('vi-VN'));
+  }
+  if (typeof cellValue === 'object') {
+    if (Array.isArray(cellValue.richText)) {
+      return cleanText(cellValue.richText.map((rt) => rt.text || '').join(''));
     }
-    const anchorValue = grid[startR][startC];
-    for (let r = startR; r <= Math.min(endR, rowCount - 1); r += 1) {
-      for (let c = startC; c <= Math.min(endC, colCount - 1); c += 1) {
-        if (r === startR && c === startC) {
-          mergeMap.set(`${r}:${c}`, endC - startC + 1);
-        } else {
-          grid[r][c] = '';
-          mergeMap.set(`${r}:${c}`, 0); // covered cell
-        }
-        if (r === startR && c > startC) {
-          // Track covered header spans separately
-        }
-      }
-    }
-    void anchorValue;
-  });
-
-  return {grid, mergeMap, range, rowCount, colCount};
-}
-
-function getColumnWidthUnits(worksheet, colIndex) {
-  const cols = worksheet['!cols'];
-  if (!cols || !cols[colIndex]) return 12;
-  const info = cols[colIndex];
-  if (Number.isFinite(info.wch) && info.wch > 0) return info.wch;
-  if (Number.isFinite(info.wpx) && info.wpx > 0) return info.wpx / 7.5;
-  if (Number.isFinite(info.width) && info.width > 0) return info.width;
-  return 12;
+    if (cellValue.text != null) return cleanText(cellValue.text);
+    if (cellValue.result != null) return cleanText(cellValue.result);
+  }
+  return cleanText(cellValue);
 }
 
 function normalizeWidthsTo100(rawWidths) {
@@ -151,11 +108,9 @@ function extractSurroundingValue(grid, labelPattern) {
       const cell = row[c];
       if (!cell) continue;
       if (labelPattern.test(stripAccents(cell))) {
-        // Look right in same row for first non-empty value
         for (let k = c + 1; k < row.length; k += 1) {
           if (row[k]) return row[k];
         }
-        // Or value after colon in same cell
         const colonIdx = cell.indexOf(':');
         if (colonIdx >= 0) {
           const after = cell.slice(colonIdx + 1).trim();
@@ -167,24 +122,20 @@ function extractSurroundingValue(grid, labelPattern) {
   return '';
 }
 
-export function parseTemplateWorkbook(arrayBuffer, fileName = 'template.xlsx') {
+function buildSchemaFromGrid({
+  grid,
+  mergeMap,
+  colWidths,
+  sheetName,
+  rowOffset = 1,
+  fileName,
+  headerAlignment = 'center',
+}) {
   const warnings = [];
-  const workbook = XLSX.read(arrayBuffer, {type: 'array', cellStyles: true});
-  const sheetName = workbook.SheetNames[0];
-  if (!sheetName) {
-    throw new Error('File Excel mẫu không có sheet nào.');
-  }
-  const worksheet = workbook.Sheets[sheetName];
-  if (!worksheet) {
-    throw new Error(`Không đọc được sheet "${sheetName}".`);
-  }
-
-  const {grid, mergeMap, range} = expandMergedGrid(worksheet);
   if (grid.length === 0) {
     throw new Error('Sheet đầu tiên của file Excel mẫu đang trống.');
   }
 
-  // Scan rows 1..30 to find the table header row
   const scanLimit = Math.min(30, grid.length);
   let bestRowIdx = -1;
   let bestScore = 0;
@@ -202,20 +153,20 @@ export function parseTemplateWorkbook(arrayBuffer, fileName = 'template.xlsx') {
     );
   }
 
-  // Extract columns from bestRowIdx (respecting horizontal merge spans)
   const headerRow = grid[bestRowIdx];
   const columns = [];
   const rawWidths = [];
 
   for (let c = 0; c < headerRow.length; c += 1) {
     const spanFlag = mergeMap.get(`${bestRowIdx}:${c}`);
-    if (spanFlag === 0) continue; // covered by previous merge
+    if (spanFlag === 0) continue;
     const label = cleanText(headerRow[c]);
     if (!label) continue;
     const span = spanFlag && spanFlag > 1 ? spanFlag : 1;
     let widthUnits = 0;
     for (let s = 0; s < span; s += 1) {
-      widthUnits += getColumnWidthUnits(worksheet, range.s.c + c + s);
+      const w = colWidths[c + s];
+      widthUnits += Number.isFinite(w) && w > 0 ? w : 12;
     }
 
     const mappedKey = mapHeaderToKey(label);
@@ -240,14 +191,12 @@ export function parseTemplateWorkbook(arrayBuffer, fileName = 'template.xlsx') {
     width: normalizedWidths[idx],
   }));
 
-  // Extract surrounding metadata
   const allText = grid
     .map((row) => row.filter(Boolean).join(' '))
     .filter(Boolean)
     .join('\n');
   const allTextAscii = stripAccents(allText);
 
-  // Carrier name guess: first short non-generic line above header row
   let detectedForwarder = '';
   for (let r = 0; r < Math.min(bestRowIdx, 6); r += 1) {
     const firstNonEmpty = grid[r].find(
@@ -272,13 +221,9 @@ export function parseTemplateWorkbook(arrayBuffer, fileName = 'template.xlsx') {
   const delivererAddress =
     extractSurroundingValue(grid, /dia chi\s*\(\s*address/i) ||
     DEFAULT_DELIVERER_ADDRESS;
-
   const remarkLine =
-    grid
-      .flat()
-      .find((cell) => /ghi chu|remark/i.test(stripAccents(cell))) ||
+    grid.flat().find((cell) => /ghi chu|remark/i.test(stripAccents(cell))) ||
     DEFAULT_REMARK_TEXT;
-
   const damageLine =
     grid
       .flat()
@@ -289,53 +234,192 @@ export function parseTemplateWorkbook(arrayBuffer, fileName = 'template.xlsx') {
       ) || '';
 
   const showWeightColumn = /\bKG\b/i.test(allTextAscii);
-  const unitLabel = /\bCTNS?\b/i.test(allTextAscii) && !/\bPALLET/i.test(allTextAscii)
-    ? 'CTNs'
-    : 'Pallet';
-
-  const hasLogisticsRole = /\blogistics\b/i.test(allTextAscii);
-  const warehouseLabel = hasLogisticsRole ? 'Logistics' : 'Warehouse';
-
+  const unitLabel =
+    /\bCTNS?\b/i.test(allTextAscii) && !/\bPALLET/i.test(allTextAscii)
+      ? 'CTNs'
+      : 'Pallet';
+  const warehouseLabel = /\blogistics\b/i.test(allTextAscii)
+    ? 'Logistics'
+    : 'Warehouse';
   const showAttachmentConfirmation =
     /yes\s*\(\s*co\s*\)|kem theo chung tu|attached with cargo/i.test(
       allTextAscii,
     );
 
-  const draftSchema = {
-    displayForwarder: detectedForwarder,
-    templateFile: fileName,
-    signatureCarrier: detectedForwarder,
-    delivererName,
-    delivererAddress,
-    headerAlignment: 'center',
-    columns: schemaColumns,
-    quantityCells: rebuildQuantityCells(schemaColumns, showWeightColumn),
-    showWeightColumn,
-    unitLabel,
-    metricKey: 'plts',
-    metricLabel: unitLabel,
-    remarkPosition: 'after-grid',
-    remarkText: remarkLine,
-    damageNote: damageLine,
-    warehouseLabel,
-    signatureRoles: [
-      warehouseLabel,
-      'Security',
-      'Driver (Lái xe)',
-      'ĐẠI DIỆN BÊN NHẬN (RECEIPT PARTY)',
-    ],
-    showAttachmentConfirmation,
-    attachmentLabelSpan: Math.min(4, Math.max(2, schemaColumns.length - 2)),
-    attachmentOptionSpan: Math.max(
-      1,
-      Math.floor(Math.min(4, schemaColumns.length - 2) / 2),
-    ),
-  };
-
   return {
     sheetName,
-    headerRowNumber: bestRowIdx + range.s.r + 1,
-    draftSchema,
+    headerRowNumber: bestRowIdx + rowOffset,
     warnings,
+    draftSchema: {
+      displayForwarder: detectedForwarder,
+      templateFile: fileName,
+      signatureCarrier: detectedForwarder,
+      delivererName,
+      delivererAddress,
+      headerAlignment,
+      columns: schemaColumns,
+      quantityCells: rebuildQuantityCells(schemaColumns, showWeightColumn),
+      showWeightColumn,
+      unitLabel,
+      metricKey: 'plts',
+      metricLabel: unitLabel,
+      remarkPosition: 'after-grid',
+      remarkText: remarkLine,
+      damageNote: damageLine,
+      warehouseLabel,
+      signatureRoles: [
+        warehouseLabel,
+        'Security',
+        'Driver (Lái xe)',
+        'ĐẠI DIỆN BÊN NHẬN (RECEIPT PARTY)',
+      ],
+      showAttachmentConfirmation,
+      attachmentLabelSpan: Math.min(4, Math.max(2, schemaColumns.length - 2)),
+      attachmentOptionSpan: Math.max(
+        1,
+        Math.floor(Math.min(4, schemaColumns.length - 2) / 2),
+      ),
+    },
   };
+}
+
+// Primary parser using ExcelJS for .xlsx / .xlsm (exact widths, merges, richText, alignment)
+async function parseWithExcelJs(arrayBuffer, fileName) {
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load(arrayBuffer);
+  const worksheet = workbook.worksheets[0];
+  if (!worksheet) {
+    throw new Error('File Excel mẫu không có sheet nào.');
+  }
+
+  const rowCount = Math.min(worksheet.rowCount || 0, 120);
+  const colCount = Math.min(worksheet.columnCount || 0, 30);
+  const grid = Array.from({length: rowCount}, () =>
+    Array.from({length: colCount}, () => ''),
+  );
+  const colWidths = Array.from({length: colCount}, (_, c) => {
+    const col = worksheet.getColumn(c + 1);
+    return Number.isFinite(col?.width) && col.width > 0 ? col.width : 12;
+  });
+
+  for (let r = 1; r <= rowCount; r += 1) {
+    const row = worksheet.getRow(r);
+    for (let c = 1; c <= colCount; c += 1) {
+      grid[r - 1][c - 1] = extractExcelJsCellText(row.getCell(c).value);
+    }
+  }
+
+  // Handle merged cells accurately
+  const mergeMap = new Map();
+  const merges = worksheet.model?.merges || [];
+  merges.forEach((rangeStr) => {
+    const [startRef, endRef] = String(rangeStr).split(':');
+    if (!startRef || !endRef) return;
+    const start = XLSX.utils.decode_cell(startRef);
+    const end = XLSX.utils.decode_cell(endRef);
+    if (start.r >= rowCount || start.c >= colCount) return;
+    for (let r = start.r; r <= Math.min(end.r, rowCount - 1); r += 1) {
+      for (let c = start.c; c <= Math.min(end.c, colCount - 1); c += 1) {
+        if (r === start.r && c === start.c) {
+          mergeMap.set(`${r}:${c}`, end.c - start.c + 1);
+        } else {
+          grid[r][c] = '';
+          mergeMap.set(`${r}:${c}`, 0);
+        }
+      }
+    }
+  });
+
+  // Detect title alignment from top row if styled
+  let headerAlignment = 'center';
+  const topAlign = worksheet.getRow(1).getCell(1)?.alignment?.horizontal;
+  if (topAlign === 'left' || topAlign === 'center') {
+    headerAlignment = topAlign;
+  }
+
+  return buildSchemaFromGrid({
+    grid,
+    mergeMap,
+    colWidths,
+    sheetName: worksheet.name,
+    rowOffset: 1,
+    fileName,
+    headerAlignment,
+  });
+}
+
+// Legacy BIFF8 .xls fallback using SheetJS (xlsx)
+function parseLegacyXls(arrayBuffer, fileName) {
+  const workbook = XLSX.read(arrayBuffer, {type: 'array', cellStyles: true});
+  const sheetName = workbook.SheetNames[0];
+  if (!sheetName) {
+    throw new Error('File Excel mẫu không có sheet nào.');
+  }
+  const worksheet = workbook.Sheets[sheetName];
+  const ref = worksheet['!ref'];
+  if (!ref) {
+    throw new Error('Sheet đầu tiên của file Excel mẫu đang trống.');
+  }
+  const range = XLSX.utils.decode_range(ref);
+  const rowCount = Math.min(range.e.r - range.s.r + 1, 120);
+  const colCount = Math.min(range.e.c - range.s.c + 1, 30);
+
+  const grid = Array.from({length: rowCount}, () =>
+    Array.from({length: colCount}, () => ''),
+  );
+  for (let r = 0; r < rowCount; r += 1) {
+    for (let c = 0; c < colCount; c += 1) {
+      const addr = XLSX.utils.encode_cell({r: range.s.r + r, c: range.s.c + c});
+      const cell = worksheet[addr];
+      if (cell) grid[r][c] = cleanText(cell.w != null ? cell.w : cell.v);
+    }
+  }
+
+  const mergeMap = new Map();
+  (worksheet['!merges'] || []).forEach((merge) => {
+    const startR = merge.s.r - range.s.r;
+    const startC = merge.s.c - range.s.c;
+    const endR = merge.e.r - range.s.r;
+    const endC = merge.e.c - range.s.c;
+    if (startR < 0 || startC < 0 || startR >= rowCount || startC >= colCount) {
+      return;
+    }
+    for (let r = startR; r <= Math.min(endR, rowCount - 1); r += 1) {
+      for (let c = startC; c <= Math.min(endC, colCount - 1); c += 1) {
+        if (r === startR && c === startC) {
+          mergeMap.set(`${r}:${c}`, endC - startC + 1);
+        } else {
+          grid[r][c] = '';
+          mergeMap.set(`${r}:${c}`, 0);
+        }
+      }
+    }
+  });
+
+  const colWidths = Array.from({length: colCount}, (_, c) => {
+    const info = worksheet['!cols']?.[range.s.c + c];
+    if (Number.isFinite(info?.wch) && info.wch > 0) return info.wch;
+    if (Number.isFinite(info?.wpx) && info.wpx > 0) return info.wpx / 7.5;
+    if (Number.isFinite(info?.width) && info.width > 0) return info.width;
+    return 12;
+  });
+
+  return buildSchemaFromGrid({
+    grid,
+    mergeMap,
+    colWidths,
+    sheetName,
+    rowOffset: range.s.r + 1,
+    fileName,
+  });
+}
+
+export async function parseTemplateWorkbook(
+  arrayBuffer,
+  fileName = 'template.xlsx',
+) {
+  if (/\.xls$/i.test(fileName)) {
+    return parseLegacyXls(arrayBuffer, fileName);
+  }
+  return parseWithExcelJs(arrayBuffer, fileName);
 }

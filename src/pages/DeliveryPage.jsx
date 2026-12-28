@@ -8,10 +8,11 @@ import {TripCardsGrid} from '../components/delivery/TripCardsGrid';
 import {TripDetailsEditor} from '../components/delivery/TripDetailsEditor';
 import {UploadPanel} from '../components/delivery/UploadPanel';
 import {
+  ExcelJS,
+  appendTripWorksheet,
   cloneTripPaperForExport,
-  createSpreadsheetWorksheetXml,
-  createXlsxWorkbookData,
-  exportTripPaperToXls,
+  exportTripPaperToXlsx,
+  exportWorkbookBufferAndDownload,
   getUniqueWorksheetName,
 } from '../services/excelExporter';
 import {getTripMetricLabel, getTripMetricValue} from '../utils/tripMetrics';
@@ -178,7 +179,7 @@ export function DeliveryPage({
     applyCellFormatting(activeTrip.id, selectedCells, property, !current);
   };
 
-  const handleExportCurrent = () => {
+  const handleExportCurrent = async () => {
     if (!activeTrip) {
       showToast('Chưa có biên bản để xuất. Tải file TRUCK INFO trước.');
       return;
@@ -188,9 +189,9 @@ export function DeliveryPage({
       return;
     }
     try {
-      const fileName = exportTripPaperToXls(activeTrip, paperRef.current);
+      const fileName = await exportTripPaperToXlsx(activeTrip, paperRef.current);
       showToast(
-        `Đã xuất biên bản: ${fileName} (Sheet: ${activeTrip.sheetTab})`,
+        `Đã xuất biên bản ExcelJS: ${fileName} (Sheet: ${activeTrip.sheetTab})`,
       );
     } catch (error) {
       showToast(
@@ -201,7 +202,7 @@ export function DeliveryPage({
     }
   };
 
-  const handleExportAll = () => {
+  const handleExportAll = async () => {
     if (trips.length === 0) {
       showToast('Chưa có chuyến nào để xuất.');
       return;
@@ -234,12 +235,13 @@ export function DeliveryPage({
 
     const exportsList = [];
     try {
-      groups.forEach((group) => {
+      for (const group of groups) {
         const usedNames = new Set();
-        const styleRegistry = {byKey: new Map(), styles: []};
-        const worksheetsXml = [];
+        const workbook = new ExcelJS.Workbook();
+        workbook.creator = 'DeliveryHub';
+        workbook.created = new Date();
 
-        group.trips.forEach((trip) => {
+        for (const trip of group.trips) {
           flushSync(() => setExportingTrip(trip));
           const container = exportStagingRef.current;
           const sourceTable = container?.querySelector('table.dn-table');
@@ -255,25 +257,23 @@ export function DeliveryPage({
             trip.sheetTab,
             usedNames,
           );
-          worksheetsXml.push(
-            createSpreadsheetWorksheetXml(
-              sourceTable,
-              exportedTable,
-              worksheetName,
-              styleRegistry,
-            ),
+          appendTripWorksheet(
+            workbook,
+            sourceTable,
+            exportedTable,
+            worksheetName,
           );
-        });
+        }
 
         const safeForwarder = group.forwarder
           .replace(/[<>:"/\\|?*]/g, '_')
           .replace(/\s+/g, '_');
         exportsList.push({
           fileName: `${safeForwarder}_BBGH.xlsx`,
-          fileData: createXlsxWorkbookData(worksheetsXml, styleRegistry),
+          workbook,
           sheetCount: group.trips.length,
         });
-      });
+      }
     } catch (error) {
       console.error('Không thể xuất các biên bản:', error);
       showToast(
@@ -286,26 +286,25 @@ export function DeliveryPage({
       flushSync(() => setExportingTrip(null));
     }
 
-    exportsList.forEach(({fileName, fileData}) => {
-      const blob = new Blob([fileData], {
-        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = fileName;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    });
+    try {
+      for (const {fileName, workbook} of exportsList) {
+        await exportWorkbookBufferAndDownload(workbook, fileName);
+      }
+    } catch (error) {
+      showToast(
+        error instanceof Error
+          ? `Không thể tải file Excel: ${error.message}`
+          : 'Lỗi khi tạo file Excel.',
+      );
+      return;
+    }
 
     const totalSheets = exportsList.reduce(
       (total, file) => total + file.sheetCount,
       0,
     );
     showToast(
-      `Đã xuất ${exportsList.length} file Excel cho ${totalSheets} chuyến.`,
+      `Đã xuất ${exportsList.length} file Excel (.xlsx) cho ${totalSheets} chuyến.`,
     );
   };
 
