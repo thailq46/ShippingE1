@@ -1,0 +1,299 @@
+.delivery-note-paper {
+  background: #ffffff;
+  color: #000000;
+  font-family: var(--font-doc);
+  width: 100%;
+  min-width: 1000px;
+  margin: 0 auto;
+  border: 2px solid #000000;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.12);
+}
+
+.dn-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.dn-table td,
+.dn-table th {
+  border: 1px solid #000000;
+  padding: 4px 6px;
+  font-size: 12px;
+  vertical-align: middle;
+  overflow-wrap: anywhere;
+}
+
+.dn-header-title {
+  text-align: center;
+  padding: 10px !important;
+}
+
+.dn-header-left .dn-header-title {
+  text-align: left;
+}
+
+.dn-fwd-name {
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+}
+
+.dn-doc-name {
+  font-size: 14px;
+  font-weight: 700;
+  margin-top: 2px;
+}
+
+.dn-doc-sub {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.dn-gate-box {
+  vertical-align: top !important;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.dn-inline-input {
+  max-width: 100%;
+  min-width: 0;
+  border: 0;
+  border-radius: 2px;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+  text-align: inherit;
+}
+
+.dn-inline-input:focus {
+  outline: 1px solid #93c5fd;
+  background: #eff6ff;
+}
+
+.dn-inline-input[type='date'] {
+  width: 112px;
+}
+
+.dn-inline-input[type='time'] {
+  width: 78px;
+}
+
+.dn-info-block .dn-inline-input[type='text'],
+.dn-info-block .dn-inline-input[type='tel'] {
+  width: 100%;
+}
+
+.dn-info-block td {
+  border: none;
+  padding: 2px 6px;
+  font-size: 12px;
+}
+
+.dn-info-block {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.dn-operation-block {
+  table-layout: fixed;
+}
+
+.dn-operation-block td {
+  height: 32px;
+  cursor: cell;
+  transition:
+    background-color 140ms ease,
+    outline-color 140ms ease;
+}
+
+.dn-inline-edit-cell {
+  cursor: cell;
+  transition:
+    background-color 140ms ease,
+    outline-color 140ms ease;
+}
+
+.dn-inline-edit-cell:hover:not([contenteditable='true']) {
+  background-color: rgba(108, 95, 230, 0.08);
+}
+
+.dn-operation-merged-label {
+  white-space: nowrap;
+}
+
+.dn-operation-cell-selected {
+  outline: 2px solid #16a34a;
+  outline-offset: -2px;
+  background-color: #e8f1ff;
+}
+
+.dn-operation-block td[contenteditable='true'],
+.dn-inline-edit-cell[contenteditable='true'] {
+  outline: 1px solid #3b82f6;
+  outline-offset: -2px;
+  cursor: text;
+}
+
+.dn-info-cell,
+.dn-operation-cell {
+  padding: 0 !important;
+}
+
+.dn-signature-cell {
+  padding: 0 !important;
+  border: none !important;
+}
+
+.dn-info-wrapper {
+  border-bottom: 1px solid #000;
+  padding: 6px 4px;
+}
+
+.dn-info-label {
+  width: 24%;
+  font-weight: 600;
+}
+
+.dn-operation-block .dn-info-label {
+  width: 26%;
+}
+
+.dn-section-bar {
+  text-align: center;
+  font-weight: 700;
+  font-size: 13px;
+  padding: 5px !important;
+}
+
+.dn-commodity-label,
+.dn-total-label {
+  font-weight: 700;
+}
+
+.dn-commodity-label {
+  text-align: center;
+}
+
+.dn-commodity {
+  font-size: 17px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.dn-total-value {
+  text-align: center;
+  font-weight: 700;
+}
+
+.dn-total-empty {
+  background: #ffffff;
+}
+
+.dn-grid-header th {
+  font-weight: 700;
+  text-align: center;
+  font-size: 12px;
+  padding: 6px 4px;
+  background: #fafafa;
+}
+
+.dn-form-itl .dn-grid-header th,
+.dn-form-itl .dn-grid-row td,
+.dn-form-dhl .dn-grid-header th,
+.dn-form-dhl .dn-grid-row td {
+  font-size: 11px;
+}
+
+.dn-grid-row td {
+  text-align: center;
+  font-weight: 700;
+  font-size: 12px;
+  padding: 5px 4px;
+  height: 28px;
+}
+
+.dn-remark-row td {
+  border-left: none;
+  border-right: none;
+  padding: 6px 10px;
+  font-size: 12px;
+}
+
+.dn-damage-note td {
+  border-left: none;
+  border-right: none;
+  padding: 7px 10px;
+  text-align: center;
+  font-weight: 700;
+}
+
+.dn-operation-block {
+  padding: 6px 4px;
+}
+
+.dn-signature-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  text-align: center;
+}
+
+.dn-signature-table td {
+  border: 1px solid #000000;
+  padding: 4px 6px;
+  font-size: 12px;
+}
+
+.dn-signature-table thead td {
+  font-weight: 700;
+}
+
+.dn-signature-table tbody tr:nth-child(1) td {
+  font-style: italic;
+}
+
+.dn-signature-space td {
+  height: 78px;
+  vertical-align: bottom;
+  text-align: left;
+}
+
+.dn-signature-space .dn-warehouse-signature {
+  cursor: pointer;
+}
+
+.dn-signature-space .dn-warehouse-signature:hover {
+  background-color: #f8fafc;
+}
+
+.dn-signature-image {
+  display: block;
+  width: 100%;
+  max-height: 72px;
+  object-fit: contain;
+  object-position: left bottom;
+}
+
+.dn-signature-date td {
+  height: 22px;
+  text-align: left;
+  font-size: 11px;
+}
+
+.dn-attachment-heading td:first-child {
+  text-align: center;
+  font-weight: 700;
+  padding: 6px;
+}
+
+.dn-attachment-options td {
+  height: 100px;
+  vertical-align: top;
+  text-align: center;
+  font-size: 11px;
+}
+

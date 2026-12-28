@@ -1,0 +1,536 @@
+﻿/* ================= EVONHUB DASHBOARD VIEW ================= */
+.ev-dashboard {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+/* Hero card (inspired by EvonHub LearnerHero) */
+.ev-hero {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  box-shadow: var(--shadow-sm);
+}
+
+.ev-hero-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+  flex-wrap: wrap;
+}
+
+.ev-hero-main {
+  flex: 1;
+  min-width: 260px;
+}
+
+.ev-hero-eyebrow {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.ev-hero-title {
+  margin-top: 4px;
+  font-size: clamp(22px, 2.4vw, 29px);
+  font-weight: 700;
+  color: var(--text-main);
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+}
+
+.ev-hero-progress-wrap {
+  margin-top: 16px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.ev-progress-track {
+  flex: 1;
+  min-width: 0;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--track-bg);
+  overflow: hidden;
+}
+
+.ev-progress-track.thin {
+  height: 6px;
+}
+
+.ev-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--progress);
+  transition: width 320ms ease;
+}
+
+.ev-progress-fill.primary {
+  background: var(--primary);
+}
+
+.ev-hero-progress-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-main);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.ev-hero-desc {
+  margin-top: 10px;
+  font-size: 13.5px;
+  color: var(--text-muted);
+}
+
+.ev-hero-action-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 16px;
+  border-radius: var(--radius-md);
+  background: var(--item-hover);
+  flex-wrap: wrap;
+}
+
+.ev-hero-strip-info {
+  min-width: 220px;
+  flex: 1;
+}
+
+.ev-hero-strip-label {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.ev-hero-strip-title {
+  margin-top: 2px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-main);
+}
+
+.ev-hero-strip-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+/* KPI Stats Row */
+.ev-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.ev-stat-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 18px 20px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  box-shadow: var(--shadow-sm);
+}
+
+.ev-stat-label {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.ev-stat-value {
+  margin-top: 6px;
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1.15;
+  color: var(--text-main);
+  font-variant-numeric: tabular-nums;
+}
+
+.ev-stat-note {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.ev-stat-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.ev-stat-icon.purple {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+.ev-stat-icon.green {
+  background: var(--emerald-soft);
+  color: var(--emerald);
+}
+.ev-stat-icon.sky {
+  background: var(--sky-soft);
+  color: var(--sky);
+}
+.ev-stat-icon.amber {
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+
+/* 2-Column Main Grid (Progress List + Leaderboard/Actions) */
+.ev-main-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.75fr) minmax(300px, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+
+.ev-side-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+/* CourseProgressRow equivalent: Forwarder Progress Rows */
+.ev-progress-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0 -8px;
+}
+
+.ev-progress-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  padding: 11px 12px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 150ms ease;
+}
+
+.ev-progress-row:hover {
+  background: var(--item-hover);
+}
+
+.ev-carrier-badge {
+  width: 46px;
+  height: 46px;
+  border-radius: 11px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.ev-carrier-nippon {
+  background: rgba(59, 130, 246, 0.12);
+  color: #2563eb;
+}
+.ev-carrier-dgf {
+  background: rgba(245, 158, 11, 0.15);
+  color: #d97706;
+}
+.ev-carrier-dsv {
+  background: rgba(108, 95, 230, 0.13);
+  color: #6c5fe6;
+}
+.ev-carrier-dhl {
+  background: rgba(239, 68, 68, 0.12);
+  color: #dc2626;
+}
+.ev-carrier-jusda {
+  background: rgba(16, 185, 129, 0.13);
+  color: #059669;
+}
+.ev-carrier-itl {
+  background: rgba(14, 165, 233, 0.13);
+  color: #0284c7;
+}
+
+.dark .ev-carrier-nippon {
+  color: #60a5fa;
+}
+.dark .ev-carrier-dgf {
+  color: #fbbf24;
+}
+.dark .ev-carrier-dsv {
+  color: #a79ffa;
+}
+.dark .ev-carrier-dhl {
+  color: #f87171;
+}
+.dark .ev-carrier-jusda {
+  color: #34d399;
+}
+.dark .ev-carrier-itl {
+  color: #38bdf8;
+}
+
+.ev-progress-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.ev-progress-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.ev-progress-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-main);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ev-progress-pct {
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-main);
+  flex-shrink: 0;
+}
+
+.ev-progress-pct.is-zero {
+  color: var(--text-muted);
+}
+
+.ev-progress-bar-space {
+  margin-top: 8px;
+}
+
+.ev-progress-meta {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Ranking / Leaderboard card */
+.ev-rank-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ev-rank-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+}
+
+.ev-rank-num {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  font-weight: 700;
+  background: var(--item-active);
+  color: var(--text-main);
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.ev-rank-num.top1 {
+  background: rgba(245, 158, 11, 0.2);
+  color: #b45309;
+}
+.dark .ev-rank-num.top1 {
+  color: #fcd34d;
+}
+
+.ev-rank-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.ev-rank-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-main);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ev-rank-sub {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.ev-rank-score {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--primary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Empty state box */
+.ev-empty {
+  padding: 24px 16px;
+  border-radius: var(--radius-md);
+  border: 1px dashed var(--border-strong);
+  background: var(--bg-subtle);
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.ev-empty-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: var(--item-hover);
+  color: var(--text-muted);
+  display: grid;
+  place-items: center;
+  margin: 0 auto 10px;
+}
+
+.ev-empty strong {
+  display: block;
+  color: var(--text-main);
+  font-size: 13.5px;
+  margin-bottom: 3px;
+}
+
+/* Quick Actions list */
+.ev-quick-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.ev-quick-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 13px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-subtle);
+  color: var(--text-main);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease;
+}
+
+.ev-quick-btn:hover {
+  background: var(--item-hover);
+  border-color: var(--primary-soft-border);
+}
+
+.ev-quick-btn svg {
+  color: var(--primary);
+}
+
+.ev-quick-btn span {
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+/* Dashboard Recent Trips Table */
+.ev-table-wrap {
+  overflow-x: auto;
+  margin: 0 -4px;
+}
+
+.ev-table {
+  width: 100%;
+  border-collapse: collapse;
+  min-width: 720px;
+}
+
+.ev-table th {
+  text-align: left;
+  padding: 10px 12px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  border-bottom: 1px solid var(--border-strong);
+  white-space: nowrap;
+}
+
+.ev-table td {
+  padding: 12px;
+  font-size: 13px;
+  color: var(--text-main);
+  border-bottom: 1px solid var(--border);
+  vertical-align: middle;
+}
+
+.ev-table tr:last-child td {
+  border-bottom: 0;
+}
+
+.ev-table tbody tr:hover td {
+  background: var(--item-hover);
+}
+
+.ev-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.ev-pill.success {
+  background: var(--emerald-soft);
+  color: var(--emerald-text);
+}
+
+.ev-pill.warning {
+  background: var(--amber-soft);
+  color: var(--amber-text);
+}
+
+.ev-pill.neutral {
+  background: var(--item-hover);
+  color: var(--text-muted);
+}
+

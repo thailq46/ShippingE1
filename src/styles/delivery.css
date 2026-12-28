@@ -1,0 +1,621 @@
+/* ================= DELIVERY WORKSPACE VIEW (REORGANIZED) ================= */
+.workspace-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.workspace-upload-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+  align-items: stretch;
+}
+
+.workspace-upload-grid .card {
+  display: flex;
+  flex-direction: column;
+}
+
+.step-pill {
+  background: var(--primary-soft);
+  color: var(--primary);
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.parse-summary {
+  margin-top: 12px;
+  padding: 10px 12px;
+  background: var(--emerald-soft);
+  border: 1px solid var(--emerald-border);
+  border-radius: 10px;
+  font-size: 12px;
+  color: var(--emerald-text);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.parse-summary.is-error {
+  color: #dc2626;
+  background: var(--rose-soft);
+  border-color: rgba(225, 29, 72, 0.25);
+}
+
+.parse-summary.is-loading {
+  color: var(--primary);
+  background: var(--primary-soft);
+  border-color: var(--primary-soft-border);
+}
+
+.dropzone {
+  border: 1.5px dashed var(--border-strong);
+  border-radius: 12px;
+  padding: 18px 16px;
+  text-align: center;
+  background: var(--bg-subtle);
+  cursor: pointer;
+  transition:
+    border-color 160ms ease,
+    background-color 160ms ease;
+}
+
+.dropzone:hover,
+.dropzone.dragover {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+}
+
+.truck-info-dropzone:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.trip-empty-state,
+.file-empty {
+  padding: 14px;
+  color: var(--text-muted);
+  text-align: center;
+  font-size: 12.5px;
+}
+
+.dropzone-icon {
+  color: var(--primary);
+  margin-bottom: 6px;
+  display: flex;
+  justify-content: center;
+}
+
+.dropzone p {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-main);
+}
+
+.dropzone span {
+  font-size: 12px;
+  color: var(--text-muted);
+  display: block;
+  margin-top: 2px;
+}
+
+.file-list {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.shipment-totals {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.shipment-model-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.shipment-model-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border-radius: 7px;
+  background: hsl(var(--model-hue) 88% 94%);
+  color: hsl(var(--model-hue) 58% 34%);
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.dark .shipment-model-chip {
+  background: hsl(var(--model-hue) 45% 22%);
+  color: hsl(var(--model-hue) 85% 80%);
+}
+
+.shipment-model-chip-missing {
+  background: var(--amber-soft);
+  color: var(--amber-text);
+}
+
+.shipment-summary-empty {
+  padding: 9px 11px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.file-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  font-size: 12.5px;
+  gap: 10px;
+}
+
+.file-item-left {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.file-ext {
+  background: var(--emerald-soft);
+  color: var(--emerald-text);
+  font-size: 10px;
+  font-weight: 700;
+  padding: 3px 6px;
+  border-radius: 5px;
+  text-transform: uppercase;
+  flex-shrink: 0;
+}
+
+.file-name {
+  font-weight: 600;
+  color: var(--text-main);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.file-meta {
+  max-width: 58%;
+  font-size: 11px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+  line-height: 1.35;
+  text-align: right;
+}
+
+.file-meta-error {
+  color: #dc2626;
+}
+
+/* Filter Bar */
+.filter-bar {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: nowrap;
+  box-shadow: var(--shadow-sm);
+}
+
+.fwd-pill-all {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.fwd-pills-scroll {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-color: var(--border-strong) transparent;
+  scrollbar-width: thin;
+}
+
+.fwd-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+  min-width: max-content;
+}
+
+.fwd-pill {
+  border: 1px solid var(--border-strong);
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+  padding: 6px 13px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 150ms ease;
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.fwd-pill:hover {
+  color: var(--text-main);
+  background: var(--item-hover);
+}
+
+.fwd-pill.active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--primary-foreground);
+  font-weight: 600;
+}
+
+.search-box {
+  position: relative;
+  min-width: 240px;
+  flex: 0 0 260px;
+}
+
+.search-box svg {
+  position: absolute;
+  left: 11px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--text-light);
+  pointer-events: none;
+}
+
+.search-box input {
+  width: 100%;
+  height: 36px;
+  padding: 0 12px 0 34px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--bg-subtle);
+  color: var(--text-main);
+  font-size: 12.5px;
+  outline: none;
+  transition:
+    border-color 150ms ease,
+    background-color 150ms ease;
+}
+
+.search-box input:focus {
+  border-color: var(--primary);
+  background: var(--bg-surface);
+}
+
+/* Trip Cards */
+.trip-cards-row {
+  display: grid;
+  grid-template-rows: repeat(2, max-content);
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 12px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 2px 2px 8px;
+  scrollbar-color: var(--border-strong) transparent;
+  scrollbar-width: thin;
+}
+
+.fwd-pills-scroll::-webkit-scrollbar,
+.trip-cards-row::-webkit-scrollbar {
+  height: 6px;
+}
+
+.fwd-pills-scroll::-webkit-scrollbar-thumb,
+.trip-cards-row::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 999px;
+}
+
+.trip-card {
+  background: var(--bg-surface);
+  border: 1.5px solid var(--border-strong);
+  border-radius: 14px;
+  padding: 14px;
+  cursor: pointer;
+  transition:
+    border-color 160ms ease,
+    box-shadow 160ms ease,
+    transform 160ms ease;
+}
+
+.trip-card:hover {
+  border-color: var(--primary-soft-border);
+  transform: translateY(-1px);
+}
+
+.trip-card.active {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+  box-shadow: 0 6px 16px -6px rgba(108, 95, 230, 0.28);
+}
+
+.trip-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.trip-fwd {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.trip-tab-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  color: var(--primary);
+}
+
+.trip-truck {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-bottom: 10px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.trip-metrics {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border-strong);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.metric-tag {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  padding: 2px 8px;
+  border-radius: 6px;
+  color: var(--text-main);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ================= DOCUMENT PREVIEW (CARGO DELIVERY NOTE) ================= */
+.preview-wrapper {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 18px;
+  box-shadow: var(--shadow-sm);
+}
+
+.preview-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.preview-toolbar-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.sheet-tab-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-muted);
+  flex-wrap: wrap;
+}
+
+.sheet-tab-indicator strong {
+  color: var(--text-main);
+}
+
+.excel-sheet-tab {
+  background: var(--emerald-soft);
+  border: 1px solid var(--emerald-border);
+  border-bottom: 3px solid var(--emerald);
+  color: var(--emerald-text);
+  font-weight: 700;
+  padding: 2px 11px;
+  border-radius: 6px 6px 2px 2px;
+  font-size: 12px;
+}
+
+.recon-bar {
+  position: sticky;
+  top: calc(var(--shell-gap) + var(--header-height) + 12px);
+  z-index: 20;
+  margin: 0 0 14px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: var(--emerald-soft);
+  border: 1px solid var(--emerald-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.recon-bar.warning {
+  background: var(--amber-soft);
+  border-color: var(--amber-border);
+}
+
+.recon-info {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--emerald-text);
+}
+
+.recon-bar.warning .recon-info {
+  color: var(--amber-text);
+}
+
+.export-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+/* Trip details editor */
+.trip-details-editor {
+  max-height: 0;
+  overflow: hidden;
+  margin-bottom: 0;
+  padding: 0 14px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  background: var(--bg-subtle);
+  opacity: 0;
+  transform: translateY(-6px);
+  transition:
+    max-height 280ms ease,
+    margin-bottom 280ms ease,
+    padding 280ms ease,
+    border-color 180ms ease,
+    opacity 180ms ease,
+    transform 180ms ease;
+}
+
+.trip-details-editor.is-open {
+  max-height: 640px;
+  margin-bottom: 14px;
+  padding: 14px;
+  border-color: var(--border-strong);
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.trip-details-editor[hidden] {
+  display: none;
+}
+
+.btn.trip-editor-toggle {
+  border-color: var(--primary-soft-border);
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.btn.trip-editor-toggle:hover {
+  background: rgba(108, 95, 230, 0.16);
+}
+
+.btn.trip-editor-toggle[aria-expanded='true'] {
+  border-color: var(--emerald-border);
+  background: var(--emerald-soft);
+  color: var(--emerald-text);
+}
+
+.trip-details-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 12px;
+  color: var(--text-main);
+  font-size: 13px;
+  flex-wrap: wrap;
+}
+
+.trip-details-heading span,
+#tripEditorStatus {
+  color: var(--text-muted);
+  font-size: 11.5px;
+}
+
+.trip-details-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px 12px;
+}
+
+.trip-edit-field label {
+  display: block;
+  margin-bottom: 5px;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.trip-edit-field input {
+  width: 100%;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  background: var(--bg-surface);
+  color: var(--text-main);
+  font-size: 13px;
+  outline: none;
+}
+
+.trip-edit-field input:focus {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--primary-soft);
+}
+
+.trip-editor-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+/* Always keep paper document faithful white-on-black for print/export */
+.doc-scroll-box {
+  overflow-x: auto;
+  background: #e5e7eb;
+  padding: 16px;
+  border-radius: 12px;
+}
+
+.dark .doc-scroll-box {
+  background: #141519;
+}

@@ -1,0 +1,432 @@
+﻿/* ================= EXCEL MINI TOOLBAR & COLOR MENU ================= */
+.excel-mini-toolbar {
+  position: fixed;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px;
+  max-width: calc(100vw - 16px);
+  padding: 5px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #1e293b;
+  box-shadow: 0 5px 16px rgba(15, 23, 42, 0.22);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(8px) scale(0.98);
+  transition:
+    opacity 160ms ease,
+    transform 160ms ease;
+}
+
+.excel-mini-toolbar.is-visible {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(0) scale(1);
+}
+
+.excel-mini-toolbar[hidden] {
+  display: none;
+}
+
+.excel-mini-toolbar select {
+  height: 27px;
+  max-width: 150px;
+  padding: 2px 4px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: #ffffff;
+  color: #1e293b;
+  font-size: 12px;
+}
+
+.excel-mini-toolbar select:hover,
+.excel-mini-toolbar select:focus {
+  border-color: #cbd5e1;
+  outline: none;
+}
+
+.mini-format-button {
+  min-width: 27px;
+  height: 27px;
+  padding: 2px 5px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: #ffffff;
+  color: #1e293b;
+  font-family: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.mini-format-button:hover,
+.mini-format-button.is-active {
+  border-color: #bfdbfe;
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+
+.mini-alignment-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 29px;
+  padding: 3px;
+}
+
+.mini-alignment-button svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-width: 1.5;
+}
+
+.mini-toolbar-divider {
+  width: 1px;
+  height: 21px;
+  margin: 0 2px;
+  background: #cbd5e1;
+}
+
+.mini-color-control {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  width: 37px;
+  height: 27px;
+  padding: 2px 3px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: #ffffff;
+  color: #1e293b;
+  font: inherit;
+  cursor: pointer;
+}
+
+.mini-color-control:hover {
+  border-color: #cbd5e1;
+  background: #e2e8f0;
+}
+
+.mini-color-control strong {
+  font-size: 15px;
+  line-height: 16px;
+}
+
+.mini-color-indicator {
+  position: absolute;
+  right: 12px;
+  bottom: 2px;
+  left: 4px;
+  height: 3px;
+  border: 1px solid rgba(15, 23, 42, 0.18);
+}
+
+.mini-color-chevron {
+  width: 9px;
+  height: 9px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.4;
+}
+
+.mini-fill-icon {
+  width: 17px;
+  height: 17px;
+  fill: currentColor;
+}
+
+.excel-color-menu {
+  position: fixed;
+  z-index: 1200;
+  width: 258px;
+  padding: 10px;
+  border: 1px solid #aeb8c2;
+  border-radius: 6px;
+  background: #ffffff;
+  box-shadow: 0 8px 22px rgba(15, 23, 42, 0.22);
+  color: #1e293b;
+  font-family: 'Segoe UI', Arial, sans-serif;
+  font-size: 12px;
+  opacity: 0;
+  transform: translateY(4px);
+  transition:
+    opacity 130ms ease,
+    transform 130ms ease;
+}
+
+.excel-color-menu.is-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.excel-color-menu[hidden],
+.excel-colors-overlay[hidden] {
+  display: none !important;
+}
+
+.excel-color-section-title {
+  margin: 2px 0 6px;
+  color: #52606d;
+  font-size: 11px;
+}
+
+.excel-color-grid {
+  display: grid;
+  grid-template-columns: repeat(10, 1fr);
+  gap: 3px;
+}
+
+.excel-color-swatch {
+  width: 19px;
+  height: 19px;
+  padding: 0;
+  border: 1px solid rgba(15, 23, 42, 0.2);
+  border-radius: 1px;
+  cursor: pointer;
+}
+
+.excel-color-swatch:hover,
+.excel-color-swatch:focus-visible {
+  z-index: 1;
+  outline: 2px solid #2563eb;
+  outline-offset: 1px;
+}
+
+.excel-color-menu-divider {
+  height: 1px;
+  margin: 9px 0;
+  background: #dce1e6;
+}
+
+.excel-color-menu-action {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 6px 5px;
+  border: 0;
+  border-radius: 3px;
+  background: #ffffff;
+  color: #1e293b;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.excel-color-menu-action:hover {
+  background: #eaf2fb;
+}
+
+.excel-color-action-icon {
+  width: 16px;
+  height: 16px;
+  border: 1px solid #aeb8c2;
+  background: linear-gradient(
+    135deg,
+    #ffffff 45%,
+    #dc2626 46%,
+    #dc2626 54%,
+    #ffffff 55%
+  );
+}
+
+.excel-colors-overlay {
+  position: fixed;
+  z-index: 1300;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(15, 23, 42, 0.35);
+  font-family: 'Segoe UI', Arial, sans-serif;
+}
+
+.excel-colors-dialog {
+  width: min(460px, calc(100vw - 32px));
+  padding: 0 14px 14px;
+  border: 1px solid #8794a2;
+  border-radius: 6px;
+  background: #f5f6f7;
+  box-shadow: 0 16px 42px rgba(15, 23, 42, 0.32);
+  color: #24303b;
+  font-size: 12px;
+}
+
+.excel-colors-titlebar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 38px;
+  margin: 0 -14px 10px;
+  padding: 0 10px 0 14px;
+  border-bottom: 1px solid #d5dbe1;
+  background: #ffffff;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.excel-colors-close {
+  width: 27px;
+  height: 27px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: #52606d;
+  font-size: 19px;
+  cursor: pointer;
+}
+
+.excel-colors-close:hover {
+  background: #e9edf1;
+}
+
+.excel-colors-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 100px;
+  gap: 12px;
+}
+
+.excel-color-tabs {
+  display: flex;
+  gap: 2px;
+  margin-bottom: -1px;
+}
+
+.excel-color-tab {
+  padding: 6px 13px;
+  border: 1px solid #c3cbd3;
+  border-bottom: 0;
+  border-radius: 4px 4px 0 0;
+  background: #e8ebee;
+  color: #34404b;
+  font: inherit;
+  cursor: pointer;
+}
+
+.excel-color-tab.is-active {
+  position: relative;
+  z-index: 1;
+  background: #ffffff;
+  color: #1d4ed8;
+  font-weight: 600;
+}
+
+.excel-color-panel {
+  min-height: 228px;
+  padding: 10px;
+  border: 1px solid #c3cbd3;
+  border-radius: 0 4px 4px 4px;
+  background: #ffffff;
+}
+
+.excel-color-panel[hidden] {
+  display: none !important;
+}
+
+.excel-spectrum {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 6px 0 9px;
+}
+
+.excel-spectrum-row {
+  display: flex;
+  justify-content: center;
+  gap: 1px;
+  height: 15px;
+}
+
+.excel-spectrum-swatch {
+  width: 17px;
+  height: 15px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  cursor: pointer;
+  clip-path: polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%);
+}
+
+.excel-spectrum-swatch:hover,
+.excel-spectrum-swatch.is-selected {
+  z-index: 1;
+  outline: 2px solid #1d4ed8;
+  outline-offset: -1px;
+}
+
+.excel-color-current-new {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+  margin-top: 6px;
+  text-align: center;
+}
+
+.excel-color-preview {
+  height: 25px;
+  margin-top: 3px;
+  border: 1px solid #aeb8c2;
+}
+
+.excel-color-custom-picker {
+  display: grid;
+  grid-template-columns: 46px 1fr;
+  align-items: center;
+  gap: 10px;
+  margin: 27px 0 12px;
+}
+
+.excel-color-custom-picker input[type='color'] {
+  width: 44px;
+  height: 36px;
+  padding: 2px;
+  border: 1px solid #aeb8c2;
+  background: #ffffff;
+  cursor: pointer;
+}
+
+.excel-color-hex-field {
+  width: 100%;
+  padding: 6px 7px;
+  border: 1px solid #aeb8c2;
+  border-radius: 3px;
+  font: inherit;
+}
+
+.excel-color-buttons {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 22px;
+}
+
+.excel-color-dialog-button {
+  min-height: 29px;
+  padding: 4px 10px;
+  border: 1px solid #aeb8c2;
+  border-radius: 3px;
+  background: #ffffff;
+  color: #24303b;
+  font: inherit;
+  cursor: pointer;
+}
+
+.excel-color-dialog-button:hover {
+  border-color: #7195bd;
+  background: #f2f7fc;
+}
+
+.excel-color-dialog-button.is-primary {
+  border-color: #4b83bd;
+  background: #e6f0fa;
+}
+
