@@ -6,10 +6,20 @@ export function HeroCard({stats, onOpenDelivery, onQuickTruckUpload}) {
       ? `${stats.matchedTrips} / ${stats.totalTrips} chuyến đã ghép Shipment`
       : `0 / ${stats.templateCount} mẫu có chuyến`;
 
+  const carrierPreviewNames = (stats.byCarrier || [])
+    .slice(0, 6)
+    .map((c) => c.label)
+    .join(', ');
+  const extraCount = Math.max(0, (stats.byCarrier || []).length - 6);
+  const carrierListText =
+    extraCount > 0
+      ? `${carrierPreviewNames} và ${extraCount} hãng khác`
+      : carrierPreviewNames;
+
   const description =
     stats.totalTrips > 0
       ? `Đã đọc ${stats.totalTrips} chuyến xe (${stats.totalInvoices} INV · ${stats.totalPallets} Pallet) và ${stats.signedTrips} chuyến đã ký xác nhận kho.`
-      : `Sẵn sàng ${stats.templateCount} mẫu biên bản giao hàng (Nippon Express, DGF, DSV, DHL Express, JUSDA Express, FedEx). Tải file TRUCK INFO để bắt đầu.`;
+      : `Sẵn sàng ${stats.templateCount} mẫu biên bản giao hàng (${carrierListText}). Tải file TRUCK INFO để bắt đầu.`;
 
   const stripLabel =
     stats.totalTrips > 0 ? 'Trạng thái xử lý gần nhất' : 'Bắt đầu phiên làm việc';

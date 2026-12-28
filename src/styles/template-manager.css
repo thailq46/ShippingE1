@@ -284,7 +284,14 @@
 .tm-group-actions {
   display: flex;
   justify-content: flex-end;
+  gap: 6px;
   padding-top: 2px;
+}
+
+.tm-mini-action.danger:hover {
+  color: var(--rose);
+  border-color: rgba(225, 29, 72, 0.3);
+  background: var(--rose-soft);
 }
 
 .tm-mini-action {

@@ -169,7 +169,7 @@ function extractSurroundingValue(grid, labelPattern) {
 
 export function parseTemplateWorkbook(arrayBuffer, fileName = 'template.xlsx') {
   const warnings = [];
-  const workbook = XLSX.read(arrayBuffer, {type: 'array'});
+  const workbook = XLSX.read(arrayBuffer, {type: 'array', cellStyles: true});
   const sheetName = workbook.SheetNames[0];
   if (!sheetName) {
     throw new Error('File Excel mẫu không có sheet nào.');

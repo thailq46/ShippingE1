@@ -185,6 +185,25 @@ export async function deleteVersion(versionId) {
   writeLocalFallback(current.families, next);
 }
 
+export async function deleteFamily(familyId, versionIds = []) {
+  if (activeStorageMode === 'IndexedDB') {
+    const db = await openIndexedDB();
+    await idbDeleteOne(db, STORE_FAMILIES, familyId);
+    for (const vid of versionIds) {
+      await idbDeleteOne(db, STORE_VERSIONS, vid);
+    }
+    return;
+  }
+  const current = readLocalFallback();
+  const vSet = new Set(versionIds);
+  writeLocalFallback(
+    current.families.filter((f) => f.familyId !== familyId),
+    current.versions.filter(
+      (v) => v.familyId !== familyId && !vSet.has(v.versionId),
+    ),
+  );
+}
+
 export async function saveAll(families, versions) {
   if (activeStorageMode === 'IndexedDB') {
     const db = await openIndexedDB();

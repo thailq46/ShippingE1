@@ -120,6 +120,28 @@ export function buildDefaultSeedData() {
       syncStatus: 'local',
     });
 
+    const rawWidths = layout.columns.map((_, idx) =>
+      Number(layout.widths[idx] ?? 10),
+    );
+    const widthSum = rawWidths.reduce((s, w) => s + w, 0);
+    const normalizedWidths =
+      widthSum === 100
+        ? rawWidths
+        : (() => {
+            const scaled = rawWidths.map((w) =>
+              Math.max(4, Math.round((w / widthSum) * 100)),
+            );
+            const diff = 100 - scaled.reduce((s, w) => s + w, 0);
+            if (diff !== 0) {
+              let maxIdx = 0;
+              for (let i = 1; i < scaled.length; i += 1) {
+                if (scaled[i] > scaled[maxIdx]) maxIdx = i;
+              }
+              scaled[maxIdx] = Math.max(4, scaled[maxIdx] + diff);
+            }
+            return scaled;
+          })();
+
     versions.push({
       versionId: activeVersionId,
       familyId,
@@ -139,7 +161,7 @@ export function buildDefaultSeedData() {
         columns: layout.columns.map((col, idx) => ({
           key: col.key,
           label: htmlBreaksToNewline(col.label),
-          width: Number(layout.widths[idx] ?? 10),
+          width: normalizedWidths[idx],
         })),
         quantityCells: layout.quantityCells.map((cell) => ({...cell})),
         showWeightColumn: hasWeightColumn,

@@ -63,6 +63,7 @@ export function TemplateModal({open, manager, onClose, onPreviewApplied}) {
     updateSyncConfig,
     createFamily,
     duplicateFamily,
+    removeFamily,
     saveNewVersion,
     parseExcelTemplate,
     restoreVersion,
@@ -457,6 +458,26 @@ export function TemplateModal({open, manager, onClose, onPreviewApplied}) {
                       <Copy size={11} />
                       Nhân bản
                     </button>
+                    {families.length > 1 && (
+                      <button
+                        type="button"
+                        className="tm-mini-action danger"
+                        title={`Xóa mẫu ${family.name}`}
+                        onClick={async (e) => {
+                          e.stopPropagation();
+                          if (
+                            window.confirm(
+                              `Xóa mẫu "${family.name}" và toàn bộ lịch sử phiên bản cục bộ của mẫu này?`,
+                            )
+                          ) {
+                            await removeFamily(family.familyId);
+                          }
+                        }}
+                      >
+                        <Trash2 size={11} />
+                        Xóa
+                      </button>
+                    )}
                   </div>
                 </div>
               );

@@ -400,6 +400,38 @@ export function useTemplateManager(showToast) {
     [families, getVersionsForFamily, showToast, versions],
   );
 
+  const removeFamily = useCallback(
+    async (familyId) => {
+      if (familiesRef.current.length <= 1) {
+        showToast?.('Cần giữ lại ít nhất 1 mẫu biên bản.');
+        return false;
+      }
+      const target = familiesRef.current.find((f) => f.familyId === familyId);
+      if (!target) return false;
+      const relatedVersionIds = versionsRef.current
+        .filter((v) => v.familyId === familyId)
+        .map((v) => v.versionId);
+
+      await templateStorage.deleteFamily(familyId, relatedVersionIds);
+      const nextFamilies = familiesRef.current.filter(
+        (f) => f.familyId !== familyId,
+      );
+      setFamilies(nextFamilies);
+      setVersions((prev) => prev.filter((v) => v.familyId !== familyId));
+      setDraftPreviewByFamily((prev) => {
+        const next = {...prev};
+        delete next[familyId];
+        return next;
+      });
+      if (selectedFamilyId === familyId) {
+        setSelectedFamilyId(nextFamilies[0]?.familyId || '');
+      }
+      showToast?.(`Đã xóa mẫu "${target.name}" khỏi ${storageMode}.`);
+      return true;
+    },
+    [selectedFamilyId, showToast, storageMode],
+  );
+
   // Flow 2: Save manual edit or uploaded Excel as immutable v(N+1)
   const saveNewVersion = useCallback(
     async ({
@@ -816,6 +848,7 @@ export function useTemplateManager(showToast) {
     getSchemaForTrip,
     createFamily,
     duplicateFamily,
+    removeFamily,
     saveNewVersion,
     parseExcelTemplate,
     restoreVersion,
