@@ -326,7 +326,9 @@ export function DeliveryPage({
 
   const metricValue = getTripMetricValue(previewTrip);
   const metricLabel = getTripMetricLabel(previewTrip);
-  const previewCtx = templateManager?.getPreviewContext(previewTrip.formType);
+  const schemaCtx = templateManager?.getSchemaForTrip(previewTrip);
+  const familyVersions = schemaCtx?.versions || [];
+  const activeFamily = schemaCtx?.family || null;
 
   return (
     <section
@@ -347,6 +349,7 @@ export function DeliveryPage({
         />
 
         <FilterBar
+          families={templateManager?.families || []}
           forwarderFilter={forwarderFilter}
           searchKeyword={searchKeyword}
           onSelectForwarder={(fwd) => setForwarderFilter(fwd)}
@@ -358,6 +361,7 @@ export function DeliveryPage({
           filteredTrips={filteredTrips}
           selectedTripId={activeTrip?.id || selectedTripId}
           forwarderFilter={forwarderFilter}
+          families={templateManager?.families || []}
           onSelectTrip={(id) => setSelectedTripId(id)}
         />
 
@@ -370,29 +374,37 @@ export function DeliveryPage({
                   {previewTrip.templateFile}
                 </strong>
               </span>
-              {previewCtx && previewCtx.versions.length > 0 && (
+              {activeFamily && familyVersions.length > 0 && (
                 <>
                   <select
                     className="preview-version-select"
                     aria-label="Chọn phiên bản mẫu biên bản"
-                    value={previewCtx.selectedVersion ?? ''}
-                    onChange={(e) =>
-                      templateManager.setPreviewVersion(
-                        previewTrip.formType,
-                        Number(e.target.value),
-                      )
-                    }
+                    value={schemaCtx?.selectedVersionId || ''}
+                    onChange={(e) => {
+                      const nextVersionId = e.target.value;
+                      if (activeTrip) {
+                        store.setTripTemplateVersion(
+                          activeTrip.id,
+                          nextVersionId,
+                        );
+                      } else {
+                        templateManager.setBlankPreviewVersion(
+                          activeFamily.familyId,
+                          nextVersionId,
+                        );
+                      }
+                    }}
                   >
-                    {previewCtx.versions.map((v) => (
-                      <option key={v.version} value={v.version}>
+                    {familyVersions.map((v) => (
+                      <option key={v.versionId} value={v.versionId}>
                         v{v.version}
-                        {v.version === previewCtx.activeVersion
+                        {v.versionId === activeFamily.activeVersionId
                           ? ' · Đang dùng'
                           : ''}
                       </option>
                     ))}
                   </select>
-                  {previewCtx.isDraftPreview && (
+                  {schemaCtx?.isDraftPreview && (
                     <span className="preview-draft-pill">
                       Đang xem thử nháp
                     </span>
@@ -450,7 +462,7 @@ export function DeliveryPage({
           <DeliveryNotePaper
             ref={paperRef}
             trip={previewTrip}
-            layoutOverride={previewCtx?.layoutOverride || null}
+            layoutOverride={schemaCtx?.renderLayout || null}
             selectedCells={selectedCells}
             onSelectCell={handleSelectCell}
             onContextMenuCell={handleContextMenuCell}
@@ -495,8 +507,8 @@ export function DeliveryPage({
           <DeliveryNotePaper
             trip={exportingTrip}
             layoutOverride={
-              templateManager?.getPreviewContext(exportingTrip.formType)
-                ?.layoutOverride || null
+              templateManager?.getSchemaForTrip(exportingTrip)?.renderLayout ||
+              null
             }
             selectedCells={[]}
           />

@@ -23,7 +23,7 @@ export const DeliveryNotePaper = forwardRef(function DeliveryNotePaper(
     DELIVERY_NOTE_LAYOUTS.nippon;
   const columnCount = layout.columns.length;
   const titleSpan = Math.max(1, columnCount - 2);
-  const displayForwarderName = layout.displayNameOverride || trip.forwarder;
+  const displayForwarderName = layout.displayForwarder || trip.forwarder;
   const delivererName =
     layout.delivererName || 'Fushan Technology ( Viet Nam) LLC';
   const delivererAddress =
@@ -68,7 +68,14 @@ export const DeliveryNotePaper = forwardRef(function DeliveryNotePaper(
     });
   });
 
-  const picRowSpans = [2, 2, 2, Math.max(1, columnCount - 6)];
+  const picRowSpans =
+    columnCount >= 7
+      ? [2, 2, 2, columnCount - 6]
+      : columnCount === 6
+        ? [2, 1, 1, 2]
+        : columnCount === 5
+          ? [1, 1, 1, 2]
+          : [1, 1, 1, Math.max(1, columnCount - 3)];
 
   const renderInlineField = (field, type = 'text') => {
     if (trip.isBlank) return '';
@@ -352,7 +359,7 @@ export const DeliveryNotePaper = forwardRef(function DeliveryNotePaper(
                   return (
                     <td key={idx} colSpan={span} className="dn-total-value">
                       {trip.unitLabel ||
-                        (trip.isBlank ? layout.unitLabelOverride || '' : '')}
+                        (trip.isBlank ? layout.unitLabel || '' : '')}
                     </td>
                   );
                 }

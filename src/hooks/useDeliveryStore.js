@@ -32,7 +32,7 @@ function loadInitialColumnConfig() {
   return {...DEFAULT_SHIPMENT_COLUMN_CONFIG};
 }
 
-export function useDeliveryStore(showToast) {
+export function useDeliveryStore(showToast, templateManager) {
   const [templates, setTemplates] = useState(INITIAL_TEMPLATES);
   const [trips, setTrips] = useState([]);
   const [selectedTripId, setSelectedTripId] = useState(null);
@@ -51,14 +51,17 @@ export function useDeliveryStore(showToast) {
   const [editHistory, setEditHistory] = useState({});
   const shipmentFilesRef = useRef([]);
   const tripsRef = useRef([]);
+  const templateManagerRef = useRef(templateManager);
   tripsRef.current = trips;
   shipmentFilesRef.current = shipmentFiles;
+  templateManagerRef.current = templateManager;
 
   const filteredTrips = useMemo(() => {
     const kw = searchKeyword.trim().toLowerCase();
     return trips.filter((trip) => {
       const matchFwd =
         forwarderFilter === 'ALL' ||
+        trip.templateFamilyId === forwarderFilter ||
         trip.forwarder.toLowerCase() === forwarderFilter.toLowerCase();
       const matchKey =
         !kw ||
@@ -79,10 +82,27 @@ export function useDeliveryStore(showToast) {
     return filteredTrips[0] || null;
   }, [filteredTrips, trips, selectedTripId, forwarderFilter]);
 
-  const previewTrip = useMemo(
-    () => activeTrip || createBlankTrip(forwarderFilter),
-    [activeTrip, forwarderFilter],
-  );
+  const previewTrip = useMemo(() => {
+    if (activeTrip) return activeTrip;
+    const blank = createBlankTrip(forwarderFilter);
+    const tm = templateManagerRef.current;
+    if (tm && forwarderFilter !== 'ALL') {
+      const family =
+        tm.getFamilyById?.(forwarderFilter) ||
+        tm.matchFamilyByForwarder?.(forwarderFilter);
+      if (family) {
+        return {
+          ...blank,
+          forwarder: family.name,
+          displayForwarder: family.name,
+          templateFile: family.name,
+          templateFamilyId: family.familyId,
+          templateVersionId: family.activeVersionId,
+        };
+      }
+    }
+    return blank;
+  }, [activeTrip, forwarderFilter]);
 
   const modelTotals = useMemo(
     () => computeModelTotalsForTrip(trips, activeTrip?.id || selectedTripId),
@@ -90,8 +110,13 @@ export function useDeliveryStore(showToast) {
   );
 
   const dashboardStats = useMemo(
-    () => computeDashboardStats(trips, shipmentFiles, templates),
-    [trips, shipmentFiles, templates],
+    () =>
+      computeDashboardStats(
+        trips,
+        shipmentFiles,
+        templateManager?.families || templates,
+      ),
+    [trips, shipmentFiles, templateManager?.families, templates],
   );
 
   const hasUnsavedDrafts = useMemo(
@@ -127,9 +152,21 @@ export function useDeliveryStore(showToast) {
         const result = parseTruckInfoWorkbook(await file.arrayBuffer());
         const shipmentIndex = buildShipmentIndex(shipmentFilesRef.current);
         const matched = applyShipmentIndexToTrips(result.trips, shipmentIndex);
+        const tm = templateManagerRef.current;
 
-        setTrips(matched.trips);
-        setSelectedTripId(matched.trips[0]?.id || null);
+        // Flow 4: Pin templateFamilyId + templateVersionId per imported trip
+        const tripsWithTemplates = matched.trips.map((trip) => {
+          const family = tm?.matchFamilyByForwarder?.(trip.forwarder);
+          return {
+            ...trip,
+            templateFamilyId: family?.familyId || trip.formType,
+            templateVersionId:
+              family?.activeVersionId || `${trip.formType}_v1`,
+          };
+        });
+
+        setTrips(tripsWithTemplates);
+        setSelectedTripId(tripsWithTemplates[0]?.id || null);
         setForwarderFilter('ALL');
         setSearchKeyword('');
         setTripDrafts({});
@@ -379,6 +416,19 @@ export function useDeliveryStore(showToast) {
     [showToast, tripDrafts],
   );
 
+  const setTripTemplateVersion = useCallback(
+    (tripId, versionId) => {
+      if (!tripId || !versionId) return;
+      setTrips((prev) =>
+        prev.map((t) =>
+          t.id === tripId ? {...t, templateVersionId: versionId} : t,
+        ),
+      );
+      showToast?.('Đã đổi phiên bản mẫu cho riêng chuyến này.');
+    },
+    [showToast],
+  );
+
   const saveWarehouseSignature = useCallback(
     (tripId, dataUrl) => {
       setTrips((prev) =>
@@ -502,6 +552,7 @@ export function useDeliveryStore(showToast) {
     getTripDetailsValues,
     stageTripDetail,
     saveTripDetails,
+    setTripTemplateVersion,
     saveWarehouseSignature,
     applyCellFormatting,
     updateCellContent,

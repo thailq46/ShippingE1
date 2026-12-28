@@ -7,13 +7,18 @@ export function TripCardsGrid({
   filteredTrips,
   selectedTripId,
   forwarderFilter,
+  families = [],
   onSelectTrip,
 }) {
+  const resolveFilterLabel = () => {
+    const match = families.find((f) => f.familyId === forwarderFilter);
+    if (match) return match.name;
+    return createBlankTrip(forwarderFilter).displayForwarder;
+  };
+
   if (trips.length === 0) {
     const carrierName =
-      forwarderFilter === 'ALL'
-        ? ''
-        : ` ${createBlankTrip(forwarderFilter).displayForwarder}`;
+      forwarderFilter === 'ALL' ? '' : ` ${resolveFilterLabel()}`;
     return (
       <div
         className="trip-cards-row"
@@ -30,7 +35,9 @@ export function TripCardsGrid({
     const hasTripsForFilter =
       forwarderFilter === 'ALL' ||
       trips.some(
-        (t) => t.forwarder.toLowerCase() === forwarderFilter.toLowerCase(),
+        (t) =>
+          t.templateFamilyId === forwarderFilter ||
+          t.forwarder.toLowerCase() === forwarderFilter.toLowerCase(),
       );
     return (
       <div
@@ -40,7 +47,7 @@ export function TripCardsGrid({
         <div className="card trip-empty-state">
           {hasTripsForFilter
             ? 'Không tìm thấy chuyến xe phù hợp với bộ lọc hiện tại.'
-            : `Chưa có chuyến ${createBlankTrip(forwarderFilter).displayForwarder} trong dữ liệu đã tải.`}
+            : `Chưa có chuyến ${resolveFilterLabel()} trong dữ liệu đã tải.`}
         </div>
       </div>
     );

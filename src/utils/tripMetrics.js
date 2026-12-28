@@ -1,6 +1,26 @@
 import {CARRIER_META} from '../constants/carriers';
 import {parseNumeric} from './format';
 
+const FALLBACK_BADGE_CLASSES = [
+  'ev-carrier-dsv',
+  'ev-carrier-nippon',
+  'ev-carrier-jusda',
+  'ev-carrier-dgf',
+  'ev-carrier-itl',
+  'ev-carrier-dhl',
+];
+
+function buildCarrierShortCode(name) {
+  const words = String(name || '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (words.length >= 2) {
+    return `${words[0][0]}${words[1][0]}`.toUpperCase();
+  }
+  return String(name || 'CH').slice(0, 3).toUpperCase();
+}
+
 export function getTripMetricValue(trip) {
   if (!trip || trip.isBlank) return 0;
   const key = trip.metricKey || 'plts';
@@ -26,7 +46,47 @@ export function isTripMatched(trip) {
   });
 }
 
-export function computeDashboardStats(trips = [], shipmentFiles = [], templates = []) {
+function buildCarrierCatalog(families = []) {
+  if (!Array.isArray(families) || families.length === 0) {
+    return CARRIER_META.map((m) => ({
+      id: m.key,
+      filterKey: m.key,
+      label: m.label,
+      short: m.short,
+      badgeClass: m.badgeClass,
+      template: m.template,
+      matchKeywords: [m.key.toLowerCase()],
+    }));
+  }
+
+  return families.map((family, idx) => {
+    const staticMatch = CARRIER_META.find(
+      (m) =>
+        m.key.toLowerCase().includes(family.familyId.toLowerCase()) ||
+        (family.matchKeywords || []).some(
+          (kw) => kw.toLowerCase() === m.key.toLowerCase(),
+        ),
+    );
+
+    return {
+      id: family.familyId,
+      filterKey: staticMatch?.key || family.name,
+      label: family.name,
+      short: staticMatch?.short || buildCarrierShortCode(family.name),
+      badgeClass:
+        staticMatch?.badgeClass ||
+        FALLBACK_BADGE_CLASSES[idx % FALLBACK_BADGE_CLASSES.length],
+      template: staticMatch?.template || `${family.name}.xlsx`,
+      matchKeywords: family.matchKeywords || [family.name.toLowerCase()],
+    };
+  });
+}
+
+export function computeDashboardStats(
+  trips = [],
+  shipmentFiles = [],
+  families = [],
+) {
   const totalTrips = trips.length;
   const totalInvoices = trips.reduce(
     (sum, trip) => sum + (Array.isArray(trip.rows) ? trip.rows.length : 0),
@@ -44,12 +104,19 @@ export function computeDashboardStats(trips = [], shipmentFiles = [], templates 
     (sum, f) => sum + (Number.isFinite(f.rows) ? f.rows : 0),
     0,
   );
-  const templateCount = templates.length || CARRIER_META.length;
+  const catalog = buildCarrierCatalog(families);
+  const templateCount = catalog.length;
 
-  const byCarrier = CARRIER_META.map((meta) => {
-    const carrierTrips = trips.filter(
-      (t) => String(t.forwarder || '').toLowerCase() === meta.key.toLowerCase(),
-    );
+  const byCarrier = catalog.map((meta) => {
+    const carrierTrips = trips.filter((t) => {
+      if (t.templateFamilyId) return t.templateFamilyId === meta.id;
+      const fwd = String(t.forwarder || '').toLowerCase();
+      return (
+        fwd === String(meta.filterKey || '').toLowerCase() ||
+        fwd === String(meta.label || '').toLowerCase() ||
+        (meta.matchKeywords || []).some((kw) => fwd.includes(kw.toLowerCase()))
+      );
+    });
     const tripCount = carrierTrips.length;
     const invoiceCount = carrierTrips.reduce(
       (s, t) => s + (Array.isArray(t.rows) ? t.rows.length : 0),
@@ -64,6 +131,7 @@ export function computeDashboardStats(trips = [], shipmentFiles = [], templates 
 
     return {
       ...meta,
+      key: meta.id,
       tripCount,
       invoiceCount,
       palletCount,

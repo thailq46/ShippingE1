@@ -1,17 +1,17 @@
 import {useRef, useState} from 'react';
-import {Sidebar} from './components/layout/Sidebar';
-import {Header} from './components/layout/Header';
 import {Toast} from './components/common/Toast';
-import {TemplateModal} from './components/modals/TemplateModal';
+import {Header} from './components/layout/Header';
+import {Sidebar} from './components/layout/Sidebar';
 import {ShipmentConfigModal} from './components/modals/ShipmentConfigModal';
 import {SignatureModal} from './components/modals/SignatureModal';
+import {TemplateModal} from './components/modals/TemplateModal';
+import {useDeliveryStore} from './hooks/useDeliveryStore';
+import {useSidebar} from './hooks/useSidebar';
+import {useTemplateManager} from './hooks/useTemplateManager';
+import {useTheme} from './hooks/useTheme';
+import {useToast} from './hooks/useToast';
 import {DashboardPage} from './pages/DashboardPage';
 import {DeliveryPage} from './pages/DeliveryPage';
-import {useTheme} from './hooks/useTheme';
-import {useSidebar} from './hooks/useSidebar';
-import {useToast} from './hooks/useToast';
-import {useDeliveryStore} from './hooks/useDeliveryStore';
-import {useTemplateManager} from './hooks/useTemplateManager';
 
 export default function App() {
   const [activeView, setActiveView] = useState('dashboard');
@@ -25,8 +25,8 @@ export default function App() {
   const {isDark, toggleTheme} = useTheme();
   const sidebar = useSidebar();
   const toast = useToast();
-  const store = useDeliveryStore(toast.showToast);
   const templateManager = useTemplateManager(toast.showToast);
+  const store = useDeliveryStore(toast.showToast, templateManager);
 
   const navigate = (view) => {
     setActiveView(view === 'delivery' ? 'delivery' : 'dashboard');
@@ -65,7 +65,7 @@ export default function App() {
         activeView={activeView}
         onNavigate={navigate}
         tripCount={store.trips.length}
-        templateCount={templateManager.groups.length}
+        templateCount={templateManager.families.length}
         isMobileOpen={sidebar.isMobileOpen}
         onCloseMobile={sidebar.closeMobile}
         onOpenTemplates={() => setTemplateModalOpen(true)}
@@ -75,7 +75,7 @@ export default function App() {
 
       <Header
         activeView={activeView}
-        templateCount={templateManager.groups.length}
+        templateCount={templateManager.families.length}
         isCollapsed={sidebar.isCollapsed}
         isDark={isDark}
         isImportingShipment={store.isImportingShipment}
@@ -119,16 +119,8 @@ export default function App() {
         open={templateModalOpen}
         manager={templateManager}
         onClose={() => setTemplateModalOpen(false)}
-        onPreviewApplied={(formType) => {
-          const map = {
-            nippon: 'Nippon Express',
-            dgf: 'DGF',
-            dsv: 'DSV',
-            dhl: 'DHL EXPRESS',
-            jusda: 'JUSDA EXPRESS',
-            itl: 'ITL EXPRESS',
-          };
-          if (map[formType]) store.setForwarderFilter(map[formType]);
+        onPreviewApplied={(familyId) => {
+          store.setForwarderFilter(familyId);
           navigate('delivery');
           setTemplateModalOpen(false);
         }}

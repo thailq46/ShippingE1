@@ -1,7 +1,7 @@
 import {Search} from 'lucide-react';
-import {CARRIER_META} from '../../constants/carriers';
 
 export function FilterBar({
+  families = [],
   forwarderFilter,
   searchKeyword,
   onSelectForwarder,
@@ -23,14 +23,14 @@ export function FilterBar({
         aria-label="Danh sách hãng vận chuyển, cuộn ngang để xem thêm"
       >
         <div className="fwd-pills">
-          {CARRIER_META.map((c) => (
+          {families.map((family) => (
             <button
-              key={c.key}
+              key={family.familyId}
               type="button"
-              className={`fwd-pill${forwarderFilter === c.key ? ' active' : ''}`}
-              onClick={() => onSelectForwarder(c.key)}
+              className={`fwd-pill${forwarderFilter === family.familyId ? ' active' : ''}`}
+              onClick={() => onSelectForwarder(family.familyId)}
             >
-              {c.pillLabel}
+              {family.name}
             </button>
           ))}
         </div>
