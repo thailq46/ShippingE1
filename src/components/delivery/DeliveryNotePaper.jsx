@@ -8,6 +8,7 @@ import {
 export const DeliveryNotePaper = forwardRef(function DeliveryNotePaper(
   {
     trip,
+    layoutOverride,
     selectedCells,
     onSelectCell,
     onContextMenuCell,
@@ -17,10 +18,24 @@ export const DeliveryNotePaper = forwardRef(function DeliveryNotePaper(
   ref,
 ) {
   const layout =
-    DELIVERY_NOTE_LAYOUTS[trip.formType] || DELIVERY_NOTE_LAYOUTS.nippon;
+    layoutOverride ||
+    DELIVERY_NOTE_LAYOUTS[trip.formType] ||
+    DELIVERY_NOTE_LAYOUTS.nippon;
   const columnCount = layout.columns.length;
-  const titleSpan = columnCount - 2;
-  const carrierSignature = trip.signatureCarrier || `${trip.forwarder} EXPRESS`;
+  const titleSpan = Math.max(1, columnCount - 2);
+  const displayForwarderName = layout.displayNameOverride || trip.forwarder;
+  const delivererName =
+    layout.delivererName || 'Fushan Technology ( Viet Nam) LLC';
+  const delivererAddress =
+    layout.delivererAddress ||
+    'Road 6 No.8, VSIP Bac Ninh Industrial, Phu Chan Commune, Tu Son Town, Bac Ninh City, Viet Nam';
+  const remarkText =
+    layout.remarkText ??
+    'Ghi chú/ Remark: Hàng nguyên đai, nguyên kiện (Cargo was deliveried under seal & intact packages)';
+  const carrierSignature =
+    layout.signatureCarrier ||
+    trip.signatureCarrier ||
+    `${trip.forwarder} EXPRESS`;
   const signatureRoles = layout.signatureRoles || [
     layout.warehouseLabel || 'Warehouse',
     'Security',
@@ -115,11 +130,7 @@ export const DeliveryNotePaper = forwardRef(function DeliveryNotePaper(
               onDoubleClick={
                 editableAddress
                   ? (e) =>
-                      onDoubleClickEditableCell?.(
-                        e,
-                        formatKey,
-                        e.currentTarget,
-                      )
+                      onDoubleClickEditableCell?.(e, formatKey, e.currentTarget)
                   : undefined
               }
             >
@@ -214,7 +225,7 @@ export const DeliveryNotePaper = forwardRef(function DeliveryNotePaper(
           <tbody>
             <tr>
               <td colSpan={titleSpan} className="dn-header-title">
-                <div className="dn-fwd-name">{trip.forwarder}</div>
+                <div className="dn-fwd-name">{displayForwarderName}</div>
                 <div className="dn-doc-name">BIÊN BẢN GIAO NHẬN HÀNG HÓA</div>
                 <div className="dn-doc-sub">(CARGO DELIVERY NOTE)</div>
               </td>
@@ -239,10 +250,8 @@ export const DeliveryNotePaper = forwardRef(function DeliveryNotePaper(
                           className: 'dn-info-label',
                         },
                         {
-                          content: (
-                            <strong>Fushan Technology ( Viet Nam) LLC</strong>
-                          ),
-                          span: columnCount - 2,
+                          content: <strong>{delivererName}</strong>,
+                          span: Math.max(1, columnCount - 2),
                         },
                       ])}
                       {renderInfoRow('deliverer-address', [
@@ -252,9 +261,8 @@ export const DeliveryNotePaper = forwardRef(function DeliveryNotePaper(
                           className: 'dn-info-label',
                         },
                         {
-                          content:
-                            'Road 6 No.8, VSIP Bac Ninh Industrial, Phu Chan Commune, Tu Son Town, Bac Ninh City, Viet Nam',
-                          span: columnCount - 2,
+                          content: delivererAddress,
+                          span: Math.max(1, columnCount - 2),
                         },
                       ])}
                       {renderInfoRow('deliverer-contact', [
@@ -343,7 +351,8 @@ export const DeliveryNotePaper = forwardRef(function DeliveryNotePaper(
                 if (type === 'unit') {
                   return (
                     <td key={idx} colSpan={span} className="dn-total-value">
-                      {trip.unitLabel}
+                      {trip.unitLabel ||
+                        (trip.isBlank ? layout.unitLabelOverride || '' : '')}
                     </td>
                   );
                 }
@@ -379,12 +388,9 @@ export const DeliveryNotePaper = forwardRef(function DeliveryNotePaper(
               </tr>
             ))}
 
-            {layout.remarkPosition === 'after-grid' && (
+            {layout.remarkPosition === 'after-grid' && remarkText && (
               <tr className="dn-remark-row">
-                <td colSpan={columnCount}>
-                  Ghi chú/ Remark: Hàng nguyên đai, nguyên kiện (Cargo was
-                  deliveried under seal &amp; intact packages)
-                </td>
+                <td colSpan={columnCount}>{remarkText}</td>
               </tr>
             )}
 
@@ -433,7 +439,11 @@ export const DeliveryNotePaper = forwardRef(function DeliveryNotePaper(
                                   style={style}
                                   title="Nháy đúp để sửa; chuột phải để định dạng; Shift+click để chọn nhiều ô; Ctrl+Z để hoàn tác"
                                   onClick={(e) =>
-                                    onSelectCell?.(e, formatKey, e.currentTarget)
+                                    onSelectCell?.(
+                                      e,
+                                      formatKey,
+                                      e.currentTarget,
+                                    )
                                   }
                                   onContextMenu={(e) =>
                                     onContextMenuCell?.(

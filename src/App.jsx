@@ -11,6 +11,7 @@ import {useTheme} from './hooks/useTheme';
 import {useSidebar} from './hooks/useSidebar';
 import {useToast} from './hooks/useToast';
 import {useDeliveryStore} from './hooks/useDeliveryStore';
+import {useTemplateManager} from './hooks/useTemplateManager';
 
 export default function App() {
   const [activeView, setActiveView] = useState('dashboard');
@@ -25,6 +26,7 @@ export default function App() {
   const sidebar = useSidebar();
   const toast = useToast();
   const store = useDeliveryStore(toast.showToast);
+  const templateManager = useTemplateManager(toast.showToast);
 
   const navigate = (view) => {
     setActiveView(view === 'delivery' ? 'delivery' : 'dashboard');
@@ -63,7 +65,7 @@ export default function App() {
         activeView={activeView}
         onNavigate={navigate}
         tripCount={store.trips.length}
-        templateCount={store.templates.length}
+        templateCount={templateManager.groups.length}
         isMobileOpen={sidebar.isMobileOpen}
         onCloseMobile={sidebar.closeMobile}
         onOpenTemplates={() => setTemplateModalOpen(true)}
@@ -73,7 +75,7 @@ export default function App() {
 
       <Header
         activeView={activeView}
-        templateCount={store.templates.length}
+        templateCount={templateManager.groups.length}
         isCollapsed={sidebar.isCollapsed}
         isDark={isDark}
         isImportingShipment={store.isImportingShipment}
@@ -99,6 +101,7 @@ export default function App() {
         ) : (
           <DeliveryPage
             store={store}
+            templateManager={templateManager}
             truckInputRef={truckInputRef}
             shipmentInputRef={shipmentInputRef}
             onOpenSignature={(tripId) => setSignatureTripId(tripId)}
@@ -114,9 +117,21 @@ export default function App() {
 
       <TemplateModal
         open={templateModalOpen}
-        templates={store.templates}
+        manager={templateManager}
         onClose={() => setTemplateModalOpen(false)}
-        onSelectFile={store.updateTemplateStatus}
+        onPreviewApplied={(formType) => {
+          const map = {
+            nippon: 'Nippon Express',
+            dgf: 'DGF',
+            dsv: 'DSV',
+            dhl: 'DHL EXPRESS',
+            jusda: 'JUSDA EXPRESS',
+            itl: 'ITL EXPRESS',
+          };
+          if (map[formType]) store.setForwarderFilter(map[formType]);
+          navigate('delivery');
+          setTemplateModalOpen(false);
+        }}
       />
 
       <ShipmentConfigModal

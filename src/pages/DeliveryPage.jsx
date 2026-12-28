@@ -18,6 +18,7 @@ import {getTripMetricLabel, getTripMetricValue} from '../utils/tripMetrics';
 
 export function DeliveryPage({
   store,
+  templateManager,
   truckInputRef,
   shipmentInputRef,
   onOpenSignature,
@@ -325,6 +326,7 @@ export function DeliveryPage({
 
   const metricValue = getTripMetricValue(previewTrip);
   const metricLabel = getTripMetricLabel(previewTrip);
+  const previewCtx = templateManager?.getPreviewContext(previewTrip.formType);
 
   return (
     <section
@@ -363,10 +365,44 @@ export function DeliveryPage({
           <div className="preview-toolbar">
             <div className="sheet-tab-indicator">
               <span>
-                Bố cục: <strong>{previewTrip.templateFile}</strong>
+                Bố cục:{' '}
+                <strong id="previewTemplateName">
+                  {previewTrip.templateFile}
+                </strong>
               </span>
+              {previewCtx && previewCtx.versions.length > 0 && (
+                <>
+                  <select
+                    className="preview-version-select"
+                    aria-label="Chọn phiên bản mẫu biên bản"
+                    value={previewCtx.selectedVersion ?? ''}
+                    onChange={(e) =>
+                      templateManager.setPreviewVersion(
+                        previewTrip.formType,
+                        Number(e.target.value),
+                      )
+                    }
+                  >
+                    {previewCtx.versions.map((v) => (
+                      <option key={v.version} value={v.version}>
+                        v{v.version}
+                        {v.version === previewCtx.activeVersion
+                          ? ' · Đang dùng'
+                          : ''}
+                      </option>
+                    ))}
+                  </select>
+                  {previewCtx.isDraftPreview && (
+                    <span className="preview-draft-pill">
+                      Đang xem thử nháp
+                    </span>
+                  )}
+                </>
+              )}
               <span>&rarr; Sheet mới:</span>
-              <span className="excel-sheet-tab">{previewTrip.sheetTab}</span>
+              <span className="excel-sheet-tab" id="previewSheetTab">
+                {previewTrip.sheetTab}
+              </span>
             </div>
 
             <div className="preview-toolbar-actions">
@@ -414,6 +450,7 @@ export function DeliveryPage({
           <DeliveryNotePaper
             ref={paperRef}
             trip={previewTrip}
+            layoutOverride={previewCtx?.layoutOverride || null}
             selectedCells={selectedCells}
             onSelectCell={handleSelectCell}
             onContextMenuCell={handleContextMenuCell}
@@ -455,7 +492,14 @@ export function DeliveryPage({
             opacity: 0,
           }}
         >
-          <DeliveryNotePaper trip={exportingTrip} selectedCells={[]} />
+          <DeliveryNotePaper
+            trip={exportingTrip}
+            layoutOverride={
+              templateManager?.getPreviewContext(exportingTrip.formType)
+                ?.layoutOverride || null
+            }
+            selectedCells={[]}
+          />
         </div>
       )}
     </section>
