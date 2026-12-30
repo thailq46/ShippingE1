@@ -3,9 +3,11 @@ import {
   Calendar,
   CheckCircle2,
   FileSpreadsheet,
+  Info,
   Layers,
   Loader2,
   Upload,
+  X,
 } from 'lucide-react';
 import {useMemo, useRef, useState} from 'react';
 import {
@@ -29,6 +31,14 @@ function getDayLabel(iso) {
   return DAY_LABELS[d.getDay()] || '';
 }
 
+function getTodayIso() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 export function DcShipmentImportModal({
   open,
   onClose,
@@ -43,10 +53,13 @@ export function DcShipmentImportModal({
   const [parsing, setParsing] = useState(false);
   const [loadedFiles, setLoadedFiles] = useState([]); // array of parseDcShipmentFile results
   const [selectedDates, setSelectedDates] = useState([]);
+  const [showPastDates, setShowPastDates] = useState(false);
   const [skipDuplicates, setSkipDuplicates] = useState(true);
   const [skipMissingDn, setSkipMissingDn] = useState(false);
+  const [openHelpKey, setOpenHelpKey] = useState(null); // 'dup' | 'missingDn' | null
   const [dragOver, setDragOver] = useState(false);
 
+  const todayIso = useMemo(() => getTodayIso(), []);
   const nextWeek = useMemo(() => getNextWeekRange(new Date()), []);
   const a1Map = useMemo(() => buildA1Map(a1Rows), [a1Rows]);
 
@@ -77,6 +90,8 @@ export function DcShipmentImportModal({
           rowCount: 0,
           totalQty: 0,
           missingDnCount: 0,
+          isPast: r.shipDate < todayIso,
+          isToday: r.shipDate === todayIso,
           isNextWeek:
             r.shipDate >= nextWeek.start && r.shipDate <= nextWeek.end,
         });
@@ -87,7 +102,20 @@ export function DcShipmentImportModal({
       if (!r.dn) s.missingDnCount += 1;
     }
     return [...map.values()].sort((a, b) => a.date.localeCompare(b.date));
-  }, [allRows, nextWeek]);
+  }, [allRows, nextWeek, todayIso]);
+
+  const upcomingDateSummaries = useMemo(
+    () => dateSummaries.filter((d) => !d.isPast),
+    [dateSummaries],
+  );
+  const pastDateCount = dateSummaries.length - upcomingDateSummaries.length;
+  const visibleDateSummaries = showPastDates
+    ? dateSummaries
+    : upcomingDateSummaries;
+  const hasToday = useMemo(
+    () => dateSummaries.some((d) => d.isToday),
+    [dateSummaries],
+  );
 
   const parseFiles = async (fileList) => {
     const files = [...(fileList || [])];
@@ -102,7 +130,6 @@ export function DcShipmentImportModal({
       }
       setLoadedFiles(results);
 
-      // Tự động chọn các ngày nằm trong TUẦN SAU (VD 30/12 -> 5,7,8,9/01)
       const allDates = [
         ...new Set(
           results
@@ -110,10 +137,28 @@ export function DcShipmentImportModal({
             .filter(Boolean),
         ),
       ].sort();
-      const nwDates = allDates.filter(
+      const todayOrAfter = allDates.filter((d) => d >= todayIso);
+      const afterToday = allDates.filter((d) => d > todayIso);
+      const nwAfterToday = afterToday.filter(
         (d) => d >= nextWeek.start && d <= nextWeek.end,
       );
-      setSelectedDates(nwDates.length > 0 ? nwDates : allDates.slice(-4));
+
+      // Mặc định chỉ hiển thị & chọn các ngày >= ngày hiện tại:
+      // - Có đúng ngày hôm nay → chọn ngày hôm nay
+      // - Không có → ưu tiên các ngày tuần sau (> hôm nay), hoặc toàn bộ ngày > hôm nay
+      if (todayOrAfter.includes(todayIso)) {
+        setShowPastDates(false);
+        setSelectedDates([todayIso]);
+      } else if (nwAfterToday.length > 0) {
+        setShowPastDates(false);
+        setSelectedDates(nwAfterToday);
+      } else if (afterToday.length > 0) {
+        setShowPastDates(false);
+        setSelectedDates(afterToday);
+      } else {
+        setShowPastDates(true);
+        setSelectedDates(allDates.slice(-4));
+      }
     } catch (err) {
       console.error('DC Shipment parse error:', err);
       showToast?.(`Lỗi đọc file Shipment DC: ${err?.message || err}`);
@@ -130,8 +175,20 @@ export function DcShipmentImportModal({
     );
   };
 
+  const selectToday = () => {
+    if (hasToday) {
+      setSelectedDates([todayIso]);
+    } else {
+      showToast?.(
+        `Không có shipment cho ngày hôm nay (${formatDisplayDate(todayIso)}).`,
+      );
+    }
+  };
+
   const selectNextWeek = () => {
-    const nw = dateSummaries.filter((d) => d.isNextWeek).map((d) => d.date);
+    const nw = dateSummaries
+      .filter((d) => d.isNextWeek && !d.isPast)
+      .map((d) => d.date);
     setSelectedDates(nw);
     if (!nw.length) {
       showToast?.(
@@ -353,7 +410,7 @@ export function DcShipmentImportModal({
                         `${f.fileName} (sheet "${f.sheetName}", dòng ${f.headerRow})`,
                     )
                     .join(' · ')
-                : 'Hỗ trợ chọn nhiều file cùng lúc (CGY4, 4CS4, PKK4...). Tự động chọn sẵn các ngày của tuần sau.'}
+                : 'Hỗ trợ chọn nhiều file cùng lúc (CGY4, 4CS4, PKK4...). Mặc định chỉ hiển thị các ngày từ hôm nay trở đi.'}
             </div>
           </div>
           <button
@@ -375,11 +432,23 @@ export function DcShipmentImportModal({
           <div className="op-dc-section-head">
             <span className="op-dc-section-title">
               <Calendar size={14} />
-              Bước 2 — Chọn ngày Ship cần làm (Tuần sau:{' '}
-              {formatDisplayDate(nextWeek.start)} –{' '}
-              {formatDisplayDate(nextWeek.end)})
+              Bước 2 — Chọn ngày Ship cần làm (Từ hôm nay:{' '}
+              {formatDisplayDate(todayIso)}
+              {!showPastDates && pastDateCount > 0
+                ? ` · Đã ẩn ${pastDateCount} ngày cũ`
+                : ''}
+              )
             </span>
             <div className="op-page-btns">
+              {hasToday && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={selectToday}
+                >
+                  Hôm nay
+                </button>
+              )}
               <button
                 type="button"
                 className="btn btn-sm"
@@ -391,7 +460,7 @@ export function DcShipmentImportModal({
                 type="button"
                 className="btn btn-sm"
                 onClick={() =>
-                  setSelectedDates(dateSummaries.map((d) => d.date))
+                  setSelectedDates(visibleDateSummaries.map((d) => d.date))
                 }
               >
                 Tất cả
@@ -403,24 +472,49 @@ export function DcShipmentImportModal({
               >
                 Bỏ chọn
               </button>
+              {pastDateCount > 0 && (
+                <button
+                  type="button"
+                  className={`btn btn-sm${showPastDates ? ' btn-soft' : ''}`}
+                  onClick={() => {
+                    setShowPastDates((prev) => {
+                      const next = !prev;
+                      if (!next) {
+                        setSelectedDates((sel) =>
+                          sel.filter((d) => d >= todayIso),
+                        );
+                      }
+                      return next;
+                    });
+                  }}
+                >
+                  {showPastDates
+                    ? 'Ẩn ngày cũ'
+                    : `Hiện ngày cũ (${pastDateCount})`}
+                </button>
+              )}
             </div>
           </div>
 
           <div className="op-dc-date-grid">
-            {dateSummaries.map((ds) => {
+            {visibleDateSummaries.map((ds) => {
               const checked = selectedDates.includes(ds.date);
               return (
                 <button
                   key={ds.date}
                   type="button"
-                  className={`op-dc-date-pill${checked ? ' is-selected' : ''}${ds.isNextWeek ? ' is-next-week' : ''}`}
+                  className={`op-dc-date-pill${checked ? ' is-selected' : ''}${ds.isToday ? ' is-today' : ''}${ds.isNextWeek ? ' is-next-week' : ''}${ds.isPast ? ' is-past' : ''}`}
                   onClick={() => toggleDate(ds.date)}
                 >
                   <div className="op-dc-date-top">
                     <strong>
                       {formatDisplayDate(ds.date)} ({ds.dayLabel})
                     </strong>
-                    <span className="op-badge op-badge-neutral">{ds.week}</span>
+                    <span
+                      className={`op-badge ${ds.isToday ? 'op-dc-badge-today' : 'op-dc-badge-week'}`}
+                    >
+                      {ds.isToday ? 'Hôm nay' : ds.week}
+                    </span>
                   </div>
                   <div className="op-dc-date-meta">
                     <span>{ds.rowCount} DN</span>
@@ -437,25 +531,110 @@ export function DcShipmentImportModal({
           </div>
 
           <div className="op-dc-toggles">
-            <label className="op-checkbox-row">
-              <input
-                type="checkbox"
-                checked={skipDuplicates}
-                onChange={(e) => setSkipDuplicates(e.target.checked)}
-              />
-              Bỏ qua dòng có <strong>DN đã tồn tại</strong> trong Plan ship (
-              {preview.dupCount} dòng)
-            </label>
-            <label className="op-checkbox-row">
-              <input
-                type="checkbox"
-                checked={skipMissingDn}
-                onChange={(e) => setSkipMissingDn(e.target.checked)}
-              />
-              Bỏ qua dòng <strong>chưa có số DN</strong> (
-              {preview.missingDnCount} dòng)
-            </label>
+            <div className="op-dc-toggle-item">
+              <label className="op-checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={skipDuplicates}
+                  onChange={(e) => setSkipDuplicates(e.target.checked)}
+                />
+                <span>
+                  Bỏ qua dòng có <strong>DN đã tồn tại</strong> trong Plan ship (
+                  {preview.dupCount} dòng)
+                </span>
+              </label>
+              <button
+                type="button"
+                className={`op-help-icon-btn${openHelpKey === 'dup' ? ' is-active' : ''}`}
+                aria-label="Giải thích tùy chọn bỏ qua DN đã tồn tại"
+                aria-expanded={openHelpKey === 'dup'}
+                title="Xem giải thích"
+                onClick={() =>
+                  setOpenHelpKey((prev) => (prev === 'dup' ? null : 'dup'))
+                }
+              >
+                <Info size={14} />
+              </button>
+            </div>
+
+            <div className="op-dc-toggle-item">
+              <label className="op-checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={skipMissingDn}
+                  onChange={(e) => setSkipMissingDn(e.target.checked)}
+                />
+                <span>
+                  Bỏ qua dòng <strong>chưa có số DN</strong> (
+                  {preview.missingDnCount} dòng)
+                </span>
+              </label>
+              <button
+                type="button"
+                className={`op-help-icon-btn${openHelpKey === 'missingDn' ? ' is-active' : ''}`}
+                aria-label="Giải thích tùy chọn bỏ qua dòng chưa có số DN"
+                aria-expanded={openHelpKey === 'missingDn'}
+                title="Xem giải thích"
+                onClick={() =>
+                  setOpenHelpKey((prev) =>
+                    prev === 'missingDn' ? null : 'missingDn',
+                  )
+                }
+              >
+                <Info size={14} />
+              </button>
+            </div>
           </div>
+
+          {openHelpKey && (
+            <div className="op-dc-help-card" role="note">
+              <div className="op-dc-help-icon">
+                <Info size={15} />
+              </div>
+              <div className="op-dc-help-body">
+                {openHelpKey === 'dup' ? (
+                  <>
+                    <strong>Bỏ qua dòng có DN đã tồn tại trong Plan ship</strong>
+                    <p>
+                      • <strong>Khi bật (khuyến nghị):</strong> Tự động loại bỏ
+                      các dòng có số DN đã có sẵn trên sheet{' '}
+                      <code>Plan ship</code> hoặc bị lặp lại ngay trong đợt chọn
+                      này, giúp tránh ghi trùng đơn hàng và chia trùng pallet
+                      sang <code>Check sheet PK</code>.
+                    </p>
+                    <p>
+                      • <strong>Khi tắt:</strong> Vẫn ghi nối cả các dòng trùng
+                      DN (chỉ nên tắt khi cần bổ sung thêm hoặc đang chạy test).
+                      Các dòng chưa có số DN sẽ không bị tính là trùng.
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <strong>Bỏ qua dòng chưa có số DN</strong>
+                    <p>
+                      • <strong>Khi bật:</strong> Tạm loại bỏ các dòng trong
+                      file DC chưa được cấp số DN (ô DN trống hoặc bằng{' '}
+                      <code>0</code>).
+                    </p>
+                    <p>
+                      • <strong>Khi tắt:</strong> Vẫn ghi nối các dòng này vào{' '}
+                      <code>Plan ship</code> và chia pallet bình thường; lưu ý{' '}
+                      <code>Check sheet PK</code> tra cứu thông tin theo số DN
+                      nên các dòng thiếu DN có thể cần điền tay sau.
+                    </p>
+                  </>
+                )}
+              </div>
+              <button
+                type="button"
+                className="op-row-btn"
+                aria-label="Đóng giải thích"
+                onClick={() => setOpenHelpKey(null)}
+              >
+                <X size={14} />
+              </button>
+            </div>
+          )}
         </div>
       )}
 

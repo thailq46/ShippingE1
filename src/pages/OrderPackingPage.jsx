@@ -24,6 +24,8 @@ import { Modal } from '../components/common/Modal';
 import { Select } from '../components/common/Select';
 import { DcShipmentImportModal } from '../components/order-packing/DcShipmentImportModal';
 import {
+  buildMultiPalletColorMap,
+  buildMultiPalletGroupKey,
   formatDisplayDate,
   formatShortDate,
   parsePastedPlanRows,
@@ -281,6 +283,11 @@ export function OrderPackingPage({ store, showToast }) {
         return true;
       }),
     [store.checkSheetRows, weekFilter, dateFilter, fwdFilter, countryFilter, typeFilter, layerFilter, searchQuery],
+  );
+
+  const pkGroupColorMap = useMemo(
+    () => buildMultiPalletColorMap(store.checkSheetRows, { startIndex: 0 }),
+    [store.checkSheetRows],
   );
 
   const filteredA1Rows = useMemo(() => {
@@ -1183,6 +1190,10 @@ export function OrderPackingPage({ store, showToast }) {
                 <span className="op-swatch op-swatch-nonfull" />
                 Quy tắc chia: Phần lẻ (<strong>Non Full Pallet</strong>) đứng trước → Full Pallet (<strong>-</strong>) đứng sau.
               </span>
+              <span className="op-legend-item">
+                <span className="op-swatch op-swatch-grouped" />
+                Cùng màu = cùng <strong>SKU + DN</strong> nhiều pallet
+              </span>
               <span>
                 DHL Express → <strong>Hộp trống = 0</strong>
               </span>
@@ -1259,11 +1270,16 @@ export function OrderPackingPage({ store, showToast }) {
                 </tr>
               </thead>
               <tbody>
-                {visiblePkRows.map((row) => (
-                  <tr
-                    key={row.id}
-                    className={`${row.missingMaster ? 'is-missing ' : ''}${!row.isFullPallet ? 'is-nonfull' : ''}`}
-                  >
+                {visiblePkRows.map((row) => {
+                  const groupBg = !row.missingMaster
+                    ? pkGroupColorMap.get(buildMultiPalletGroupKey(row))
+                    : null;
+                  return (
+                    <tr
+                      key={row.id}
+                      className={`${row.missingMaster ? 'is-missing ' : ''}${!row.isFullPallet ? 'is-nonfull ' : ''}${groupBg ? 'is-pk-grouped' : ''}`}
+                      style={groupBg ? { '--op-group-bg': groupBg } : undefined}
+                    >
                     <td className="ctr sticky-col-1">{row.no}</td>
                     <td className="ctr">
                       <input
@@ -1568,7 +1584,8 @@ export function OrderPackingPage({ store, showToast }) {
                       )}
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>

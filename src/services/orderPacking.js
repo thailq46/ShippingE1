@@ -2,6 +2,68 @@ import ExcelJS from 'exceljs';
 import * as XLSX from 'xlsx';
 
 /**
+ * Bảng 18 màu pastel dễ nhìn (lấy cảm hứng từ các palette thịnh hành trên Coolors.co),
+ * hard-code sẵn để dùng offline trong mạng nội bộ công ty.
+ */
+export const MULTI_PALLET_COLORS = [
+  '#D8F3DC', // Mint Sage
+  '#D6E6F2', // Powder Sky
+  '#FFF3B0', // Soft Butter
+  '#E6DDF7', // Soft Lavender
+  '#FDE2C4', // Warm Apricot
+  '#CBEAE5', // Seafoam Teal
+  '#E8F0C8', // Pistachio Cream
+  '#DBE7FF', // Periwinkle Mist
+  '#F7E4D4', // Warm Sand
+  '#CEF0FA', // Ice Cyan
+  '#F2DFF2', // Soft Lilac
+  '#FDF0C4', // Vanilla Gold
+  '#D5ECD4', // Matcha Pastel
+  '#E0E4F5', // Cool Iris
+  '#F5E1CE', // Soft Peach
+  '#D3ECE8', // Eucalyptus
+  '#EDF1D6', // Soft Olive
+  '#DCEAF7', // Glacier Blue
+];
+
+export function buildMultiPalletGroupKey(row) {
+  const sku = normalizeSkuKey(row?.sku);
+  const dn = normalizeSkuKey(row?.dn);
+  if (sku && dn) return `${sku}|${dn}`;
+  return sku || dn || '';
+}
+
+/**
+ * Tạo Map<groupKey, hexColor> chỉ cho các nhóm SKU + DN có >= 2 pallet.
+ * Luân phiên màu trong MULTI_PALLET_COLORS để các nhóm liền nhau không trùng màu.
+ */
+export function buildMultiPalletColorMap(rows = [], { startIndex } = {}) {
+  const counts = new Map();
+  const keys = [];
+  for (const row of rows) {
+    const key = buildMultiPalletGroupKey(row);
+    keys.push(key);
+    if (key) counts.set(key, (counts.get(key) || 0) + 1);
+  }
+
+  const len = MULTI_PALLET_COLORS.length;
+  let cursor =
+    typeof startIndex === 'number' && Number.isFinite(startIndex)
+      ? Math.abs(Math.floor(startIndex)) % len
+      : 0;
+
+  const map = new Map();
+  for (const key of keys) {
+    if (!key || (counts.get(key) || 0) < 2) continue;
+    if (!map.has(key)) {
+      map.set(key, MULTI_PALLET_COLORS[cursor % len]);
+      cursor += 1;
+    }
+  }
+  return map;
+}
+
+/**
  * Chuẩn hóa chuỗi SKU để tra cứu (trim + uppercase)
  */
 export function normalizeSkuKey(raw) {
@@ -583,7 +645,7 @@ function detectPlanShipColumns(headerRow) {
     remark: findCol(['remark', 'ghichu', 'note', 'batch', 'lot']),
     country: findCol(['country', 'thitruong', 'market', 'destination', 'dest']),
     forwarder: findCol(['fowarder', 'forwarder', 'carrier', 'fwdr', 'nhavanchuyen']),
-    ncuCu: findCol(['ncucu', 'type', 'producttype', 'loaihang', 'kindncu']),
+    ncuCu: findCol(['ncucu', 'cuncu', 'type', 'producttype', 'loaihang', 'kindncu']),
   };
 }
 
@@ -610,6 +672,14 @@ function parsePlanRowsFromGrid(grid) {
 
   if (headerIdx === -1 || !cols) {
     return { rows: [], detectedHeaderRow: -1, detectedCols: null };
+  }
+
+  // Hỗ trợ ô tiêu đề gộp dọc 2 dòng (VD: V1:V2 chứa "NCU/CU" nằm ở dòng headerIdx - 1)
+  if (cols.ncuCu === -1 && headerIdx > 0) {
+    const aboveCols = detectPlanShipColumns(grid[headerIdx - 1] || []);
+    if (aboveCols.ncuCu !== -1) {
+      cols.ncuCu = aboveCols.ncuCu;
+    }
   }
 
   const rows = [];
@@ -1319,7 +1389,7 @@ export async function exportOrderPackingWorkbook({
         if (yellowCols.has(ci)) {
           cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFFDE7' } };
         }
-        if (ci === 3 && row.shipDate) cell.numFmt = 'dd/mm/yyyy';
+        if (ci === 3 && row.shipDate) cell.numFmt = 'mm/dd/yyyy';
         if (ci === 8 || ci === 19) cell.numFmt = '#,##0';
         cell.alignment = {
           horizontal: ci === 0 || ci === 4 || ci === 7 || ci === 10 || ci === 20 ? 'left' : 'center',
@@ -1416,10 +1486,14 @@ export async function exportOrderPackingWorkbook({
       c.border = HEADER_BORDER;
     });
 
+    const pkGroupColors = buildMultiPalletColorMap(pkRows, { startIndex: 0 });
+
     pkRows.forEach((row, idx) => {
       const rIdx = idx + 6;
       const r = ws.getRow(rIdx);
       r.height = 20;
+      const groupHex = pkGroupColors.get(buildMultiPalletGroupKey(row));
+      const groupArgb = groupHex ? `FF${groupHex.slice(1).toUpperCase()}` : null;
 
       const vals = [
         row.checker || '',
@@ -1473,9 +1547,16 @@ export async function exportOrderPackingWorkbook({
         cell.border = THIN_BORDER;
         if (ci === 4 && row.shipDate) cell.numFmt = 'dd/mm/yyyy';
         if (ci >= 14 && ci <= 17) cell.numFmt = '#,##0';
+        if (groupArgb && ci >= 4 && ci <= 17) {
+          cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: groupArgb } };
+        }
         if (ci === 11 && row.layer === 'Non Full Pallet') {
-          cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEF3C7' } };
-          cell.font = { size: 9.5, bold: true, color: { argb: 'FF92400E' } };
+          if (groupArgb) {
+            cell.font = { size: 9.5, bold: true, color: { argb: 'FFC00000' } };
+          } else {
+            cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEF3C7' } };
+            cell.font = { size: 9.5, bold: true, color: { argb: 'FF92400E' } };
+          }
         }
         cell.alignment = {
           horizontal: ci === 6 || ci === 10 || ci === 19 ? 'left' : 'center',

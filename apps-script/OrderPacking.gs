@@ -29,6 +29,104 @@ const DEFAULT_A1_SHEET = 'A1';
 const DEFAULT_PLAN_SHEET = 'Plan ship';
 const DEFAULT_PK_SHEET = 'Check sheet PK';
 
+// Bảng 18 màu pastel dễ nhìn (lấy cảm hứng từ các palette thịnh hành trên Coolors.co),
+// hard-code sẵn để không cần gọi mạng ngoài (an toàn trong mạng nội bộ công ty).
+// Tất cả đều có độ tương phản tốt với chữ đen và chữ đỏ "Non Full Pallet".
+const MULTI_PALLET_COLORS = [
+  '#D8F3DC', // 01. Mint Sage
+  '#D6E6F2', // 02. Powder Sky
+  '#FFF3B0', // 03. Soft Butter
+  '#E6DDF7', // 04. Soft Lavender
+  '#FDE2C4', // 05. Warm Apricot
+  '#CBEAE5', // 06. Seafoam Teal
+  '#E8F0C8', // 07. Pistachio Cream
+  '#DBE7FF', // 08. Periwinkle Mist
+  '#F7E4D4', // 09. Warm Sand
+  '#CEF0FA', // 10. Ice Cyan
+  '#F2DFF2', // 11. Soft Lilac
+  '#FDF0C4', // 12. Vanilla Gold
+  '#D5ECD4', // 13. Matcha Pastel
+  '#E0E4F5', // 14. Cool Iris
+  '#F5E1CE', // 15. Soft Peach
+  '#D3ECE8', // 16. Eucalyptus
+  '#EDF1D6', // 17. Soft Olive
+  '#DCEAF7', // 18. Glacier Blue
+];
+
+function buildPalletGroupKey(sku, dn) {
+  const cleanSku = String(sku == null ? '' : sku)
+    .trim()
+    .toUpperCase();
+  const cleanDn = String(dn == null ? '' : dn)
+    .trim()
+    .toUpperCase();
+  if (cleanSku && cleanDn) return cleanSku + '|' + cleanDn;
+  return cleanSku || cleanDn || '';
+}
+
+/**
+ * Tô màu nền cho các nhóm SKU + DN có từ 2 pallet trở lên trong Check sheet PK
+ * (phạm vi cột E:R = 5..18, giữ nguyên màu cột A, B "TRUE", C, D "NO").
+ * Luân phiên màu pastel dễ nhìn để 2 nhóm liền nhau không bao giờ trùng màu.
+ */
+function applyMultiPalletColors(sheet, startRow, pkRows, prevRow) {
+  const count = pkRows.length;
+  if (count <= 0) return 0;
+
+  // Đếm số pallet của mỗi nhóm SKU + DN (fallback theo DN nếu payload thiếu SKU)
+  const counts = {};
+  const keys = [];
+  for (let i = 0; i < count; i++) {
+    const k = buildPalletGroupKey(pkRows[i].sku, pkRows[i].dn);
+    keys.push(k);
+    if (k) counts[k] = (counts[k] || 0) + 1;
+  }
+
+  // Kiểm tra màu của dòng ngay phía trên để nhóm đầu tiên đợt mới không trùng màu đợt trước
+  const paletteLen = MULTI_PALLET_COLORS.length;
+  let colorCursor = Math.floor(Math.random() * paletteLen);
+  if (prevRow && prevRow >= 6) {
+    const prevHex = String(
+      sheet.getRange(prevRow, 5, 1, 1).getBackground() || '',
+    ).toUpperCase();
+    for (let p = 0; p < paletteLen; p++) {
+      if (MULTI_PALLET_COLORS[p].toUpperCase() === prevHex) {
+        colorCursor = (p + 1) % paletteLen;
+        break;
+      }
+    }
+  }
+
+  // Gán màu riêng cho từng nhóm có > 1 pallet
+  const groupColorMap = {};
+  let coloredGroups = 0;
+  for (let i = 0; i < count; i++) {
+    const k = keys[i];
+    if (!k || counts[k] < 2) continue;
+    if (!groupColorMap[k]) {
+      groupColorMap[k] = MULTI_PALLET_COLORS[colorCursor % paletteLen];
+      colorCursor++;
+      coloredGroups++;
+    }
+  }
+
+  // Tạo ma trận màu 14 cột (E:R) và ghi 1 lần duy nhất cho nhanh
+  const numCols = 14; // E(5) .. R(18)
+  const bgMatrix = [];
+  for (let i = 0; i < count; i++) {
+    const k = keys[i];
+    const color = k && groupColorMap[k] ? groupColorMap[k] : null;
+    const rowColors = [];
+    for (let c = 0; c < numCols; c++) {
+      rowColors.push(color);
+    }
+    bgMatrix.push(rowColors);
+  }
+
+  sheet.getRange(startRow, 5, count, numCols).setBackgrounds(bgMatrix);
+  return coloredGroups;
+}
+
 function jsonResponse(payload) {
   return ContentService.createTextOutput(JSON.stringify(payload)).setMimeType(
     ContentService.MimeType.JSON,
@@ -286,7 +384,14 @@ function detectPlanCols(headerRow) {
       'fwdr',
       'nhavanchuyen',
     ]),
-    ncuCu: findCol(['ncucu', 'type', 'producttype', 'loaihang', 'kindncu']),
+    ncuCu: findCol([
+      'ncucu',
+      'cuncu',
+      'type',
+      'producttype',
+      'loaihang',
+      'kindncu',
+    ]),
   };
 }
 
@@ -320,6 +425,14 @@ function readPlanShipSheet(sheet, tz) {
 
   if (headerIdx === -1 || !cols) {
     return {rows: [], headerRow: -1};
+  }
+
+  // Hỗ trợ ô tiêu đề gộp dọc 2 dòng (VD: V1:V2 chứa "NCU/CU" nằm ở dòng headerIdx - 1)
+  if (cols.ncuCu === -1 && headerIdx > 0) {
+    const aboveCols = detectPlanCols(grid[headerIdx - 1]);
+    if (aboveCols.ncuCu !== -1) {
+      cols.ncuCu = aboveCols.ncuCu;
+    }
   }
 
   const rows = [];
@@ -505,10 +618,21 @@ function findLastDataRowByCols(sheet, cols, minDataRow) {
 /**
  * Copy công thức (PASTE_FORMULA) từ templateRow xuống các dòng [startRow .. endRow]
  * cho các dải cột công thức (VD: [[1,3],[5,7],[14,21]]).
+ * Nếu ô ở templateRow bị mất công thức (vd: bị dán giá trị cứng), tự lùi ngược lên
+ * tới minTemplateRow để tìm dòng gần nhất còn công thức.
  * CHỈ copy vào những ô đang chưa có công thức để giữ nguyên toàn bộ công thức sẵn có!
  */
-function ensureFormulasInRanges(sheet, templateRow, startRow, count, ranges) {
+function ensureFormulasInRanges(
+  sheet,
+  templateRow,
+  startRow,
+  count,
+  ranges,
+  minTemplateRow,
+) {
   if (count <= 0 || templateRow < 1) return;
+  const minRow = minTemplateRow && minTemplateRow >= 1 ? minTemplateRow : 1;
+
   for (let rIdx = 0; rIdx < ranges.length; rIdx++) {
     const startCol = ranges[rIdx][0];
     const endCol = ranges[rIdx][1];
@@ -522,24 +646,46 @@ function ensureFormulasInRanges(sheet, templateRow, startRow, count, ranges) {
       .getFormulas();
 
     for (let c = 0; c < numCols; c++) {
-      if (!templateFormulas[c]) continue; // cột mẫu không có công thức -> bỏ qua
-      let needCopy = false;
+      let missingCount = 0;
       for (let i = 0; i < count; i++) {
-        if (!existingFormulas[i][c]) {
-          needCopy = true;
-          break;
+        if (!existingFormulas[i][c]) missingCount++;
+      }
+      if (missingCount === 0) continue;
+
+      const col = startCol + c;
+      let srcRow = templateFormulas[c] ? templateRow : 0;
+
+      // Nếu dòng mẫu cuối cùng bị mất công thức (giá trị cứng), tìm ngược lên dòng gần nhất có công thức
+      if (!srcRow && templateRow > minRow) {
+        const searchRows = templateRow - minRow;
+        const aboveFormulas = sheet
+          .getRange(minRow, col, searchRows, 1)
+          .getFormulas();
+        for (let r = aboveFormulas.length - 1; r >= 0; r--) {
+          if (aboveFormulas[r][0]) {
+            srcRow = minRow + r;
+            break;
+          }
         }
       }
-      if (!needCopy) continue;
+      if (!srcRow) continue;
 
-      const src = sheet.getRange(templateRow, startCol + c, 1, 1);
-      for (let i = 0; i < count; i++) {
-        if (!existingFormulas[i][c]) {
-          src.copyTo(
-            sheet.getRange(startRow + i, startCol + c, 1, 1),
-            SpreadsheetApp.CopyPasteType.PASTE_FORMULA,
-            false,
-          );
+      const src = sheet.getRange(srcRow, col, 1, 1);
+      if (missingCount === count) {
+        src.copyTo(
+          sheet.getRange(startRow, col, count, 1),
+          SpreadsheetApp.CopyPasteType.PASTE_FORMULA,
+          false,
+        );
+      } else {
+        for (let i = 0; i < count; i++) {
+          if (!existingFormulas[i][c]) {
+            src.copyTo(
+              sheet.getRange(startRow + i, col, 1, 1),
+              SpreadsheetApp.CopyPasteType.PASTE_FORMULA,
+              false,
+            );
+          }
         }
       }
     }
@@ -634,7 +780,7 @@ function doPost(e) {
         planSheet.getRange(planStartRow, 4, planAppended, 1).setValues(dVals);
         planSheet
           .getRange(planStartRow, 4, planAppended, 1)
-          .setNumberFormat('dd/mm/yyyy');
+          .setNumberFormat('mm/dd/yyyy');
         planSheet
           .getRange(planStartRow, 8, planAppended, 6)
           .setValues(hToMVals);
@@ -651,7 +797,23 @@ function doPost(e) {
             [5, 7],
             [14, 21],
           ],
+          3,
         );
+
+        // Fallback an toàn cho cột E (SKU ID): nếu cả cột phía trên đều mất công thức thì tự điền =H{row}
+        const eRange = planSheet.getRange(planStartRow, 5, planAppended, 1);
+        const eFormulas = eRange.getFormulas();
+        const eValues = eRange.getValues();
+        for (let i = 0; i < planAppended; i++) {
+          if (
+            !eFormulas[i][0] &&
+            (eValues[i][0] === '' || eValues[i][0] === null)
+          ) {
+            planSheet
+              .getRange(planStartRow + i, 5, 1, 1)
+              .setFormula('=H' + (planStartRow + i));
+          }
+        }
       }
 
       // 2. Ghi tiếp các dòng pallet đã chia vào sheet Check sheet PK
@@ -675,12 +837,22 @@ function doPost(e) {
         pkSheet.getRange(pkStartRow, 15, pkAppended, 1).setValues(qtyVals);
 
         // Giữ nguyên / kéo công thức xuống cho B:G (2..7), I:J (9..10), L:N (12..14), P:R (16..18)
-        ensureFormulasInRanges(pkSheet, templatePkRow, pkStartRow, pkAppended, [
-          [2, 7],
-          [9, 10],
-          [12, 14],
-          [16, 18],
-        ]);
+        ensureFormulasInRanges(
+          pkSheet,
+          templatePkRow,
+          pkStartRow,
+          pkAppended,
+          [
+            [2, 7],
+            [9, 10],
+            [12, 14],
+            [16, 18],
+          ],
+          6,
+        );
+
+        // Tô màu pastel phân nhóm cho các SKU + DN có nhiều pallet (cột E:R)
+        applyMultiPalletColors(pkSheet, pkStartRow, pkRows, lastPkData);
       }
 
       return jsonResponse({

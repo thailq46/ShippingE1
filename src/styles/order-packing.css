@@ -381,6 +381,11 @@
   border-color: var(--amber-border);
 }
 
+.op-swatch-grouped {
+  background: linear-gradient(135deg, #d8f3dc 0 33%, #d6e6f2 33% 66%, #fff3b0 66% 100%);
+  border-color: var(--border-strong);
+}
+
 /* Tables */
 .op-table-wrap {
   width: 100%;
@@ -465,6 +470,34 @@
 
 .op-table tbody tr.is-nonfull td.col-layer {
   background: var(--amber-soft);
+}
+
+.op-table tbody tr.is-pk-grouped td,
+.op-table tbody tr.is-pk-grouped.is-nonfull td.col-layer {
+  background: var(--op-group-bg);
+}
+
+.op-table tbody tr.is-pk-grouped td.sticky-col-1 {
+  background: var(--op-group-bg);
+  box-shadow: inset 3px 0 0 rgba(15, 23, 42, 0.22);
+}
+
+.dark .op-table tbody tr.is-pk-grouped td,
+.dark .op-table tbody tr.is-pk-grouped.is-nonfull td.col-layer,
+.dark .op-table tbody tr.is-pk-grouped td.sticky-col-1 {
+  background: color-mix(in srgb, var(--op-group-bg) 20%, var(--bg-surface));
+}
+
+.dark .op-table tbody tr.is-pk-grouped td.sticky-col-1 {
+  box-shadow: inset 3px 0 0 color-mix(in srgb, var(--op-group-bg) 70%, transparent);
+}
+
+.op-table tbody tr.is-pk-grouped:hover td {
+  background: color-mix(in srgb, var(--op-group-bg) 82%, #000000 6%);
+}
+
+.dark .op-table tbody tr.is-pk-grouped:hover td {
+  background: color-mix(in srgb, var(--op-group-bg) 28%, var(--bg-surface));
 }
 
 .op-table tbody td.num {
@@ -986,56 +1019,126 @@
 
 .op-dc-date-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
-  gap: 8px;
-  max-height: 170px;
+  grid-template-columns: repeat(auto-fill, minmax(205px, 1fr));
+  gap: 10px;
+  max-height: 190px;
   overflow-y: auto;
-  padding: 2px;
+  padding: 4px;
 }
 
 .op-dc-date-pill {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 9px 11px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-strong);
+  gap: 5px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1.5px solid var(--border-strong);
   background: var(--bg-surface);
   color: var(--text-main);
   text-align: left;
   cursor: pointer;
-  transition: all 150ms ease;
+  outline: none;
+  transition:
+    border-color 150ms ease,
+    background-color 150ms ease,
+    box-shadow 150ms ease,
+    transform 120ms ease;
 }
 
 .op-dc-date-pill:hover {
   border-color: var(--primary);
   background: var(--bg-subtle);
+  transform: translateY(-1px);
+}
+
+.op-dc-date-pill:focus-visible {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 34%, transparent);
 }
 
 .op-dc-date-pill.is-next-week {
   border-style: dashed;
-  border-color: var(--primary-soft-border);
+  border-color: color-mix(in srgb, var(--primary) 45%, var(--border-strong));
+}
+
+.op-dc-date-pill.is-today {
+  border-style: solid;
+  border-color: var(--emerald);
+  background: color-mix(in srgb, var(--emerald-soft) 55%, var(--bg-surface));
+}
+
+.op-dc-date-pill.is-past {
+  opacity: 0.72;
 }
 
 .op-dc-date-pill.is-selected {
   border-style: solid;
   border-color: var(--primary);
-  background: var(--primary-soft);
+  background: color-mix(in srgb, var(--primary-soft) 88%, var(--bg-surface));
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--primary) 20%, transparent),
+    var(--shadow-sm);
+}
+
+.op-dc-date-pill.is-selected:focus-visible {
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--primary) 38%, transparent),
+    var(--shadow-sm);
 }
 
 .op-dc-date-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
-  font-size: 12px;
+  gap: 8px;
+  font-size: 12.5px;
+}
+
+.op-dc-date-top strong {
+  white-space: nowrap;
+  flex-shrink: 0;
+  color: var(--text-main);
+}
+
+.op-dc-date-pill.is-selected .op-dc-date-top strong {
+  color: var(--primary);
+}
+
+.op-dc-date-top .op-badge {
+  white-space: nowrap;
+  flex-shrink: 0;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 8px;
+  letter-spacing: 0.015em;
+}
+
+.op-dc-badge-today {
+  background: #10b981;
+  color: #ffffff;
+  border: 1px solid #059669;
+  box-shadow: 0 1px 2px rgba(16, 185, 129, 0.25);
+}
+
+.op-dc-badge-week {
+  background: var(--sky-soft);
+  color: var(--sky);
+  border: 1px solid color-mix(in srgb, var(--sky) 32%, transparent);
+}
+
+.op-dc-date-pill.is-selected .op-dc-badge-week {
+  background: var(--primary);
+  color: #ffffff;
+  border-color: var(--primary);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--primary) 30%, transparent);
 }
 
 .op-dc-date-meta {
   display: flex;
   flex-wrap: wrap;
-  gap: 5px;
-  font-size: 11px;
+  align-items: center;
+  gap: 3px 5px;
+  font-size: 11.5px;
   color: var(--text-muted);
 }
 
@@ -1049,6 +1152,88 @@
   flex-wrap: wrap;
   gap: 16px;
   font-size: 12.5px;
+}
+
+.op-dc-toggle-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.op-help-icon-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-light);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.op-help-icon-btn:hover {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.op-help-icon-btn.is-active {
+  background: var(--primary-soft);
+  border-color: var(--primary-soft-border);
+  color: var(--primary);
+}
+
+.op-dc-help-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 11px 13px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--primary-soft-border);
+  background: var(--primary-soft);
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text-main);
+}
+
+.op-dc-help-icon {
+  color: var(--primary);
+  margin-top: 2px;
+  flex-shrink: 0;
+}
+
+.op-dc-help-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.op-dc-help-body p {
+  margin: 0;
+  color: var(--text-main);
+}
+
+.op-dc-help-body code {
+  display: inline-block;
+  padding: 0 6px;
+  border-radius: 5px;
+  background: var(--bg-surface);
+  border: 1px solid color-mix(in srgb, var(--primary) 35%, transparent);
+  color: var(--primary);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.55;
+  vertical-align: baseline;
+}
+
+.op-dc-help-card .op-row-btn {
+  flex-shrink: 0;
 }
 
 .op-dc-summary-bar {

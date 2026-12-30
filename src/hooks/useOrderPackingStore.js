@@ -659,6 +659,7 @@ export function useOrderPackingStore(showToast) {
           const res = await appendOrderPackingToSheet(syncConfig, {
             planRows: newPlanWithIds,
             pkRows: newPkRows.map((p) => ({
+              sku: p.sku,
               dn: p.dn,
               palletQty: p.palletQty,
               layer: p.layer,
