@@ -190,7 +190,11 @@ export async function parseShipmentWorkbook(
   let missingDnRows = 0;
   let missingDateRows = 0;
 
-  for (let rowIndex = headerRowIndex + 1; rowIndex < rows.length; rowIndex += 1) {
+  for (
+    let rowIndex = headerRowIndex + 1;
+    rowIndex < rows.length;
+    rowIndex += 1
+  ) {
     const row = rows[rowIndex];
     const dn = String(row[dnColumn] ?? '').trim();
     const gpn = String(row[gpnColumn] ?? '').trim();
@@ -266,4 +270,65 @@ export async function parseShipmentWorkbook(
     missingDateRows,
     items: Array.from(pairs.values()),
   };
+}
+
+let sharedWorker = null;
+let workerRequestSeq = 0;
+const pendingWorkerRequests = new Map();
+
+function getShipmentWorker() {
+  if (typeof Worker === 'undefined') return null;
+  if (sharedWorker) return sharedWorker;
+  try {
+    const worker = new Worker(
+      new URL('../workers/shipmentParser.worker.js', import.meta.url),
+      {type: 'module'},
+    );
+    worker.onmessage = (event) => {
+      const {id, ok, result, error} = event.data || {};
+      const pending = pendingWorkerRequests.get(id);
+      if (!pending) return;
+      pendingWorkerRequests.delete(id);
+      if (ok) pending.resolve(result);
+      else pending.reject(new Error(error || 'Không đọc được file Shipment.'));
+    };
+    worker.onerror = () => {
+      pendingWorkerRequests.forEach((pending) => {
+        pending.reject(new Error('Lỗi luồng nền khi đọc file Shipment.'));
+      });
+      pendingWorkerRequests.clear();
+      worker.terminate();
+      if (sharedWorker === worker) sharedWorker = null;
+    };
+    sharedWorker = worker;
+    return worker;
+  } catch {
+    return null;
+  }
+}
+
+export async function parseShipmentWorkbookAsync(
+  arrayBuffer,
+  configuredColumnNames = DEFAULT_SHIPMENT_COLUMN_CONFIG,
+) {
+  const worker = getShipmentWorker();
+  if (!worker) {
+    // Fallback if Web Workers are unavailable; yield once so loading UI can paint
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return parseShipmentWorkbook(arrayBuffer, configuredColumnNames);
+  }
+  return new Promise((resolve, reject) => {
+    workerRequestSeq += 1;
+    const id = workerRequestSeq;
+    const transferableBuffer = arrayBuffer.slice(0);
+    pendingWorkerRequests.set(id, {resolve, reject});
+    worker.postMessage(
+      {
+        id,
+        arrayBuffer: transferableBuffer,
+        columnConfig: configuredColumnNames,
+      },
+      [transferableBuffer],
+    );
+  });
 }

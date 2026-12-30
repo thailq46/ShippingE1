@@ -26,6 +26,12 @@ function mapErrorCode(errorText) {
   if (code.includes('FAMILY_NOT_FOUND')) {
     return 'Không tìm thấy hãng tương ứng trên Google Sheets.';
   }
+  if (code.includes('VERSION_NOT_FOUND')) {
+    return 'Không tìm thấy phiên bản tương ứng của hãng trên Google Sheets.';
+  }
+  if (code.includes('SCHEMA_TOO_LARGE')) {
+    return 'Mẫu biên bản quá lớn (> 50.000 ký tự/ô của Google Sheets).';
+  }
   return code || 'Lỗi không xác định từ Apps Script.';
 }
 
@@ -159,5 +165,12 @@ export function setActiveVersion(webAppUrl, apiKey, familyId, activeVersionId) {
     action: 'setActiveVersion',
     familyId,
     activeVersionId,
+  });
+}
+
+export function deleteFamily(webAppUrl, apiKey, familyId) {
+  return postRequest(webAppUrl, apiKey, {
+    action: 'deleteFamily',
+    familyId,
   });
 }

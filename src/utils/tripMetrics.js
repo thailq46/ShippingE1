@@ -18,7 +18,9 @@ function buildCarrierShortCode(name) {
   if (words.length >= 2) {
     return `${words[0][0]}${words[1][0]}`.toUpperCase();
   }
-  return String(name || 'CH').slice(0, 3).toUpperCase();
+  return String(name || 'CH')
+    .slice(0, 3)
+    .toUpperCase();
 }
 
 export function getTripMetricValue(trip) {
@@ -86,6 +88,7 @@ export function computeDashboardStats(
   trips = [],
   shipmentFiles = [],
   families = [],
+  defaultSignature = null,
 ) {
   const totalTrips = trips.length;
   const totalInvoices = trips.reduce(
@@ -97,9 +100,18 @@ export function computeDashboardStats(
     0,
   );
   const matchedTrips = trips.filter(isTripMatched).length;
-  const signedTrips = trips.filter((t) =>
-    Boolean(t.warehouseSignatureData),
-  ).length;
+  const hasDefaultSig = Boolean(
+    defaultSignature &&
+    ((defaultSignature.mode === 'draw' && defaultSignature.dataUrl) ||
+      (defaultSignature.mode === 'text' &&
+        String(defaultSignature.text || '').trim())),
+  );
+  const signedTrips = trips.filter((t) => {
+    if (t.warehouseSignatureData || String(t.warehouseSigner || '').trim()) {
+      return true;
+    }
+    return hasDefaultSig && !t.warehouseSignatureHidden;
+  }).length;
   const totalShipmentRows = shipmentFiles.reduce(
     (sum, f) => sum + (Number.isFinite(f.rows) ? f.rows : 0),
     0,
@@ -146,9 +158,7 @@ export function computeDashboardStats(
 
   const ranking = byCarrier
     .filter((c) => c.tripCount > 0)
-    .sort(
-      (a, b) => b.palletCount - a.palletCount || b.tripCount - a.tripCount,
-    );
+    .sort((a, b) => b.palletCount - a.palletCount || b.tripCount - a.tripCount);
 
   return {
     trips,

@@ -5,14 +5,14 @@ import {
   normalizeSchemaForRender,
   slugifyFamilyId,
 } from '../data/defaultTemplates';
-import * as templateStorage from '../services/templateStorage';
-import * as templateSync from '../services/templateSync';
-import {parseTemplateWorkbook} from '../services/templateExcelParser';
 import {
   exportTemplatesBackupJson,
   mergeBackupData,
   parseTemplatesBackupFile,
 } from '../services/templateBackup';
+import {parseTemplateWorkbook} from '../services/templateExcelParser';
+import * as templateStorage from '../services/templateStorage';
+import * as templateSync from '../services/templateSync';
 
 function normalizeToken(value) {
   return String(value || '')
@@ -30,9 +30,16 @@ function mergeRemoteIntoLocal(localFamilies, localVersions, remote) {
   (remote.versions || []).forEach((rv) => {
     const existing = versionMap.get(rv.versionId);
     if (!existing) {
-      versionMap.set(rv.versionId, {...rv, rawFile: null, syncStatus: 'synced'});
+      versionMap.set(rv.versionId, {
+        ...rv,
+        rawFile: null,
+        syncStatus: 'synced',
+      });
       changed = true;
-    } else if (existing.syncStatus !== 'pending' && existing.syncStatus !== 'synced') {
+    } else if (
+      existing.syncStatus !== 'pending' &&
+      existing.syncStatus !== 'synced'
+    ) {
       versionMap.set(rv.versionId, {
         ...existing,
         ...rv,
@@ -134,7 +141,10 @@ export function useTemplateManager(showToast) {
           const meta = await templateSync.getMeta(cfg.webAppUrl, cfg.apiKey);
           if (cancelled) return;
           if (hasRemoteUpdates(loaded.families, meta?.families)) {
-            const remote = await templateSync.listAll(cfg.webAppUrl, cfg.apiKey);
+            const remote = await templateSync.listAll(
+              cfg.webAppUrl,
+              cfg.apiKey,
+            );
             if (cancelled) return;
             const merged = mergeRemoteIntoLocal(
               loaded.families,
@@ -188,32 +198,29 @@ export function useTemplateManager(showToast) {
     [families],
   );
 
-  const matchFamilyByForwarder = useCallback(
-    (forwarderName) => {
-      const needle = normalizeToken(forwarderName);
-      if (!needle) return familiesRef.current[0] || null;
-      const list = familiesRef.current;
+  const matchFamilyByForwarder = useCallback((forwarderName) => {
+    const needle = normalizeToken(forwarderName);
+    if (!needle) return familiesRef.current[0] || null;
+    const list = familiesRef.current;
 
-      // Exact keyword or familyId/name match first
-      const exact = list.find(
-        (f) =>
-          normalizeToken(f.familyId) === needle ||
-          normalizeToken(f.name) === needle ||
-          (f.matchKeywords || []).some((kw) => normalizeToken(kw) === needle),
-      );
-      if (exact) return exact;
+    // Exact keyword or familyId/name match first
+    const exact = list.find(
+      (f) =>
+        normalizeToken(f.familyId) === needle ||
+        normalizeToken(f.name) === needle ||
+        (f.matchKeywords || []).some((kw) => normalizeToken(kw) === needle),
+    );
+    if (exact) return exact;
 
-      // Substring match against matchKeywords
-      const partial = list.find((f) =>
-        (f.matchKeywords || []).some((kw) => {
-          const k = normalizeToken(kw);
-          return k && (needle.includes(k) || k.includes(needle));
-        }),
-      );
-      return partial || list[0] || null;
-    },
-    [],
-  );
+    // Substring match against matchKeywords
+    const partial = list.find((f) =>
+      (f.matchKeywords || []).some((kw) => {
+        const k = normalizeToken(kw);
+        return k && (needle.includes(k) || k.includes(needle));
+      }),
+    );
+    return partial || list[0] || null;
+  }, []);
 
   const getVersionById = useCallback(
     (versionId) => versions.find((v) => v.versionId === versionId) || null,
@@ -427,9 +434,24 @@ export function useTemplateManager(showToast) {
         setSelectedFamilyId(nextFamilies[0]?.familyId || '');
       }
       showToast?.(`Đã xóa mẫu "${target.name}" khỏi ${storageMode}.`);
+
+      const cfg = syncConfigRef.current;
+      if (cfg.webAppUrl?.trim()) {
+        try {
+          await templateSync.deleteFamily(cfg.webAppUrl, cfg.apiKey, familyId);
+          updateSyncConfig({lastSyncedAt: new Date().toISOString()});
+          setSyncMessage(`Đã xóa mẫu "${target.name}" trên cả Google Sheets.`);
+        } catch (error) {
+          const msg = error instanceof Error ? error.message : 'lỗi mạng';
+          setSyncMessage(
+            `Đã xóa cục bộ nhưng chưa xóa được trên Sheets: ${msg}`,
+          );
+          showToast?.(`Đã xóa cục bộ; chưa xóa được trên Sheets (${msg}).`);
+        }
+      }
       return true;
     },
-    [selectedFamilyId, showToast, storageMode],
+    [selectedFamilyId, showToast, storageMode, updateSyncConfig],
   );
 
   // Flow 2: Save manual edit or uploaded Excel as immutable v(N+1)
@@ -456,7 +478,10 @@ export function useTemplateManager(showToast) {
         return {ok: false, error: 'Cần ít nhất 1 cột trong bảng hàng hóa.'};
       }
       if (!trimmedNote) {
-        return {ok: false, error: 'Vui lòng nhập Ghi chú thay đổi trước khi lưu.'};
+        return {
+          ok: false,
+          error: 'Vui lòng nhập Ghi chú thay đổi trước khi lưu.',
+        };
       }
 
       const keywords = Array.isArray(matchKeywords)
@@ -466,7 +491,9 @@ export function useTemplateManager(showToast) {
             .map((k) => k.trim())
             .filter(Boolean);
 
-      const famVers = versionsRef.current.filter((v) => v.familyId === familyId);
+      const famVers = versionsRef.current.filter(
+        (v) => v.familyId === familyId,
+      );
       const maxVer = famVers.reduce(
         (m, v) => Math.max(m, Number(v.version) || 0),
         Number(target.latestVersion) || 0,
@@ -568,20 +595,37 @@ export function useTemplateManager(showToast) {
           );
           setVersions((prev) => [
             serverVersion,
-            ...prev.filter((v) => v.versionId !== versionId && v.versionId !== serverVersion.versionId),
+            ...prev.filter(
+              (v) =>
+                v.versionId !== versionId &&
+                v.versionId !== serverVersion.versionId,
+            ),
           ]);
           setBlankPreviewVersionByFamily((prev) => ({
             ...prev,
             [familyId]: serverFamily.activeVersionId,
           }));
           updateSyncConfig({lastSyncedAt: new Date().toISOString()});
-          setSyncMessage(
-            `Đã đồng bộ ${serverFamily.name} v${serverVersion.version} lên Google Sheets.`,
-          );
-          showToast?.(`Đã đồng bộ "${serverFamily.name}" v${serverVersion.version} lên Google Sheets.`);
+          if (remoteRes?.rawFileError) {
+            setSyncMessage(
+              `Đã đồng bộ ${serverFamily.name} v${serverVersion.version}, nhưng lưu file gốc lên Drive lỗi: ${remoteRes.rawFileError}`,
+            );
+            showToast?.(
+              `Đã đồng bộ schema v${serverVersion.version}, nhưng chưa lưu được file Excel gốc lên Drive.`,
+            );
+          } else {
+            setSyncMessage(
+              `Đã đồng bộ ${serverFamily.name} v${serverVersion.version} lên Google Sheets.`,
+            );
+            showToast?.(
+              `Đã đồng bộ "${serverFamily.name}" v${serverVersion.version} lên Google Sheets.`,
+            );
+          }
         } catch (error) {
           const msg = error instanceof Error ? error.message : 'Lỗi mạng';
-          setSyncMessage(`Lưu cục bộ thành công nhưng chưa đẩy được lên Sheets: ${msg}`);
+          setSyncMessage(
+            `Lưu cục bộ thành công nhưng chưa đẩy được lên Sheets: ${msg}`,
+          );
           showToast?.(`Đã lưu cục bộ (chờ đồng bộ): ${msg}`);
         }
       }
@@ -728,33 +772,39 @@ export function useTemplateManager(showToast) {
     try {
       // Step 1: Check remote meta
       const meta = await templateSync.getMeta(cfg.webAppUrl, cfg.apiKey);
+      let justSeeded = false;
       if (!meta.families || meta.families.length === 0) {
-        await templateSync.seedDefaults(
+        const seedRes = await templateSync.seedDefaults(
           cfg.webAppUrl,
           cfg.apiKey,
           familiesRef.current,
           versionsRef.current,
         );
+        justSeeded = Boolean(seedRes?.seeded);
       }
 
-      // Step 2: Push local pending versions
-      const pendingVersions = versionsRef.current.filter(
-        (v) => v.syncStatus === 'pending',
-      );
-      for (const pv of pendingVersions) {
-        const fam = familiesRef.current.find((f) => f.familyId === pv.familyId);
-        if (!fam) continue;
-        await templateSync.createVersion(cfg.webAppUrl, cfg.apiKey, {
-          familyId: fam.familyId,
-          name: fam.name,
-          matchKeywords: fam.matchKeywords,
-          sourceType: pv.sourceType,
-          changeNote: pv.changeNote,
-          createdBy: pv.createdBy,
-          schema: pv.schema,
-          setActive: fam.activeVersionId === pv.versionId,
-          rawFile: pv.rawFile,
-        });
+      // Step 2: Push local pending versions (skip when remote was just seeded with all local data)
+      if (!justSeeded) {
+        const pendingVersions = versionsRef.current.filter(
+          (v) => v.syncStatus === 'pending',
+        );
+        for (const pv of pendingVersions) {
+          const fam = familiesRef.current.find(
+            (f) => f.familyId === pv.familyId,
+          );
+          if (!fam) continue;
+          await templateSync.createVersion(cfg.webAppUrl, cfg.apiKey, {
+            familyId: fam.familyId,
+            name: fam.name,
+            matchKeywords: fam.matchKeywords,
+            sourceType: pv.sourceType,
+            changeNote: pv.changeNote,
+            createdBy: pv.createdBy,
+            schema: pv.schema,
+            setActive: fam.activeVersionId === pv.versionId,
+            rawFile: pv.rawFile,
+          });
+        }
       }
 
       // Step 3: Pull & merge full remote

@@ -100,10 +100,7 @@ export function ExcelColorMenu({
             ))}
           </div>
 
-          <div
-            className="excel-color-section-title"
-            style={{marginTop: 10}}
-          >
+          <div className="excel-color-section-title" style={{marginTop: 10}}>
             Standard Colors
           </div>
           <div className="excel-color-grid">
@@ -240,7 +237,9 @@ export function ExcelColorMenu({
                   </div>
                 ) : (
                   <div className="excel-color-panel">
-                    <div className="excel-color-section-title">Custom color</div>
+                    <div className="excel-color-section-title">
+                      Custom color
+                    </div>
                     <div className="excel-color-custom-picker">
                       <input
                         type="color"

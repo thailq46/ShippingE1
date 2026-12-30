@@ -1,7 +1,11 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
-import {flushSync} from 'react-dom';
+import {createPortal, flushSync} from 'react-dom';
+import {Select} from '../components/common/Select';
 import {DeliveryNotePaper} from '../components/delivery/DeliveryNotePaper';
-import {ExcelMiniToolbar} from '../components/delivery/ExcelMiniToolbar';
+import {
+  ExcelMiniToolbar,
+  FONT_SIZES,
+} from '../components/delivery/ExcelMiniToolbar';
 import {FilterBar} from '../components/delivery/FilterBar';
 import {ReconciliationBar} from '../components/delivery/ReconciliationBar';
 import {TripCardsGrid} from '../components/delivery/TripCardsGrid';
@@ -23,6 +27,7 @@ export function DeliveryPage({
   truckInputRef,
   shipmentInputRef,
   onOpenSignature,
+  onOpenPageSetup,
   showToast,
 }) {
   const {
@@ -37,8 +42,10 @@ export function DeliveryPage({
     searchKeyword,
     setSearchKeyword,
     shipmentFiles,
+    pageSetup,
     truckStatus,
     isImportingTruck,
+    isImportingShipment,
     modelTotals,
     tripDrafts,
     hasUnsavedDrafts,
@@ -47,6 +54,8 @@ export function DeliveryPage({
     getTripDetailsValues,
     stageTripDetail,
     saveTripDetails,
+    updateTripField,
+    recordTripFieldHistory,
     applyCellFormatting,
     updateCellContent,
     undoLastOperationEdit,
@@ -59,21 +68,56 @@ export function DeliveryPage({
   const [selectedCells, setSelectedCells] = useState([]);
   const [activeCellKey, setActiveCellKey] = useState(null);
   const [toolbarPos, setToolbarPos] = useState(null);
+  const [pendingToolbarAction, setPendingToolbarAction] = useState(null);
   const [exportingTrip, setExportingTrip] = useState(null);
+  const [printTrips, setPrintTrips] = useState(null);
   const anchorCellRef = useRef(null);
+  const printContainerRef = useRef(null);
 
   const closeToolbar = useCallback(() => {
     setToolbarPos(null);
+    setPendingToolbarAction(null);
   }, []);
+
+  const clearPendingToolbarAction = useCallback(() => {
+    setPendingToolbarAction(null);
+  }, []);
+
+  const openToolbarForActiveCell = useCallback(
+    (actionType) => {
+      if (!activeCellKey || !paperRef.current) return;
+      const cellEl = paperRef.current.querySelector(
+        `[data-format-key="${activeCellKey}"]`,
+      );
+      if (cellEl) {
+        const rect = cellEl.getBoundingClientRect();
+        setToolbarPos(
+          (prev) =>
+            prev || {
+              left: Math.min(Math.max(8, rect.left), window.innerWidth - 380),
+              top:
+                rect.bottom + 56 > window.innerHeight
+                  ? Math.max(8, rect.top - 48)
+                  : rect.bottom + 6,
+            },
+        );
+      }
+      if (actionType) {
+        setPendingToolbarAction({type: actionType, nonce: Date.now()});
+      }
+    },
+    [activeCellKey],
+  );
 
   useEffect(() => {
     setEditorOpen(false);
     setSelectedCells([]);
     setActiveCellKey(null);
     setToolbarPos(null);
+    setPendingToolbarAction(null);
   }, [activeTrip?.id]);
 
-  // Global outside click + Ctrl+Z undo + scroll hide toolbar
+  // Global outside click + formatting/undo shortcuts + scroll hide toolbar
   useEffect(() => {
     const handleOutside = (e) => {
       if (
@@ -85,20 +129,145 @@ export function DeliveryPage({
         return;
       }
       setToolbarPos(null);
+      setPendingToolbarAction(null);
       setSelectedCells([]);
       setActiveCellKey(null);
     };
 
     const handleKeyDown = (e) => {
-      if (
-        (e.ctrlKey || e.metaKey) &&
-        !e.shiftKey &&
-        e.key.toLowerCase() === 'z' &&
-        activeTrip &&
-        !e.target.matches?.('input, textarea, [contenteditable="true"]')
-      ) {
-        if (undoLastOperationEdit(activeTrip.id)) {
+      if (!activeTrip) return;
+      const mod = e.ctrlKey || e.metaKey;
+      const key = e.key.toLowerCase();
+      const target = e.target;
+      const isOutsideCellInput =
+        target.matches?.('input, textarea, [contenteditable="true"]') &&
+        !target.closest?.('[data-format-key]');
+
+      if (mod && !e.shiftKey && !e.altKey && key === 'z') {
+        if (!target.matches?.('input, textarea, [contenteditable="true"]')) {
+          if (undoLastOperationEdit(activeTrip.id)) {
+            e.preventDefault();
+          }
+        }
+        return;
+      }
+
+      if (selectedCells.length === 0 || isOutsideCellInput) return;
+
+      const currentFormat =
+        activeTrip.operationFormatting?.[activeCellKey] || {};
+
+      // Ctrl+B / Ctrl+I / Ctrl+U
+      if (mod && !e.shiftKey && !e.altKey) {
+        if (key === 'b') {
           e.preventDefault();
+          applyCellFormatting(
+            activeTrip.id,
+            selectedCells,
+            'bold',
+            !currentFormat.bold,
+          );
+          return;
+        }
+        if (key === 'i') {
+          e.preventDefault();
+          applyCellFormatting(
+            activeTrip.id,
+            selectedCells,
+            'italic',
+            !currentFormat.italic,
+          );
+          return;
+        }
+        if (key === 'u') {
+          e.preventDefault();
+          applyCellFormatting(
+            activeTrip.id,
+            selectedCells,
+            'underline',
+            !currentFormat.underline,
+          );
+          return;
+        }
+      }
+
+      // Ctrl+Shift+L/E/R (align), Ctrl+Shift+F (font), Ctrl+Shift+</> (font size)
+      if (mod && e.shiftKey && !e.altKey) {
+        if (key === 'l') {
+          e.preventDefault();
+          applyCellFormatting(
+            activeTrip.id,
+            selectedCells,
+            'alignment',
+            'left',
+          );
+          return;
+        }
+        if (key === 'e') {
+          e.preventDefault();
+          applyCellFormatting(
+            activeTrip.id,
+            selectedCells,
+            'alignment',
+            'center',
+          );
+          return;
+        }
+        if (key === 'r') {
+          e.preventDefault();
+          applyCellFormatting(
+            activeTrip.id,
+            selectedCells,
+            'alignment',
+            'right',
+          );
+          return;
+        }
+        if (key === 'f') {
+          e.preventDefault();
+          openToolbarForActiveCell('fontFamily');
+          return;
+        }
+        if (e.key === '>' || e.key === '.' || e.code === 'Period') {
+          e.preventDefault();
+          const currentSize = Number(currentFormat.fontSize || 12);
+          const nextSize =
+            FONT_SIZES.find((s) => s > currentSize) ??
+            FONT_SIZES[FONT_SIZES.length - 1];
+          applyCellFormatting(
+            activeTrip.id,
+            selectedCells,
+            'fontSize',
+            String(nextSize),
+          );
+          return;
+        }
+        if (e.key === '<' || e.key === ',' || e.code === 'Comma') {
+          e.preventDefault();
+          const currentSize = Number(currentFormat.fontSize || 12);
+          const prevSize =
+            [...FONT_SIZES].reverse().find((s) => s < currentSize) ??
+            FONT_SIZES[0];
+          applyCellFormatting(
+            activeTrip.id,
+            selectedCells,
+            'fontSize',
+            String(prevSize),
+          );
+          return;
+        }
+      }
+
+      // Alt+Shift+A (text color), Alt+Shift+H (fill color)
+      if (!mod && e.altKey && e.shiftKey) {
+        if (key === 'a') {
+          e.preventDefault();
+          openToolbarForActiveCell('fontColor');
+          return;
+        }
+        if (key === 'h') {
+          e.preventDefault();
+          openToolbarForActiveCell('fillColor');
         }
       }
     };
@@ -113,7 +282,14 @@ export function DeliveryPage({
       document.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('scroll', handleScroll, true);
     };
-  }, [activeTrip, undoLastOperationEdit]);
+  }, [
+    activeTrip,
+    activeCellKey,
+    selectedCells,
+    applyCellFormatting,
+    undoLastOperationEdit,
+    openToolbarForActiveCell,
+  ]);
 
   const handleSelectCell = (event, formatKey) => {
     if (isBlank) return;
@@ -125,6 +301,13 @@ export function DeliveryPage({
       anchorCellRef.current = formatKey;
       setSelectedCells([formatKey]);
     }
+    setActiveCellKey(formatKey);
+  };
+
+  const handleFocusEditableCell = (formatKey) => {
+    if (isBlank || !formatKey) return;
+    anchorCellRef.current = formatKey;
+    setSelectedCells((prev) => (prev.includes(formatKey) ? prev : [formatKey]));
     setActiveCellKey(formatKey);
   };
 
@@ -145,24 +328,44 @@ export function DeliveryPage({
 
   const handleDoubleClickEditableCell = (event, formatKey, element) => {
     if (isBlank || !activeTrip) return;
-    if (element.querySelector('input')) return;
+    const inlineInput = element.querySelector('input');
+    if (inlineInput) {
+      inlineInput.focus();
+      return;
+    }
     event.preventDefault();
     event.stopPropagation();
     setToolbarPos(null);
 
     const beforeContent = activeTrip.operationCellContents?.[formatKey];
     const originalText = element.textContent || '';
+    let cancelled = false;
     element.setAttribute('contenteditable', 'true');
     element.focus();
+
+    const handleEditKeyDown = (e) => {
+      if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        element.blur();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        cancelled = true;
+        element.textContent = originalText;
+        element.blur();
+      }
+    };
 
     const finish = () => {
       element.removeAttribute('contenteditable');
       element.removeEventListener('blur', finish);
+      element.removeEventListener('keydown', handleEditKeyDown);
+      if (cancelled) return;
       const nextText = element.textContent || '';
       if (nextText !== originalText) {
         updateCellContent(activeTrip.id, formatKey, nextText, beforeContent);
       }
     };
+    element.addEventListener('keydown', handleEditKeyDown);
     element.addEventListener('blur', finish);
   };
 
@@ -179,6 +382,161 @@ export function DeliveryPage({
     applyCellFormatting(activeTrip.id, selectedCells, property, !current);
   };
 
+  const handlePrintTrips = useCallback(
+    async (targetTrips) => {
+      if (!targetTrips || targetTrips.length === 0) {
+        showToast('Chưa có biên bản để in. Tải file TRUCK INFO trước.');
+        return;
+      }
+      setToolbarPos(null);
+      setPendingToolbarAction(null);
+      setSelectedCells([]);
+      setActiveCellKey(null);
+
+      flushSync(() => setPrintTrips(targetTrips));
+
+      const container = printContainerRef.current;
+      if (container) {
+        const imgs = Array.from(container.querySelectorAll('img'));
+        await Promise.all(
+          imgs.map((img) =>
+            img.complete
+              ? img.decode?.().catch(() => {})
+              : new Promise((resolve) => {
+                  img.addEventListener('load', resolve, {once: true});
+                  img.addEventListener('error', resolve, {once: true});
+                }),
+          ),
+        );
+
+        // Apply configured @page rules (orientation + margins in inches) dynamically
+        const ps = pageSetup || {};
+        const isLandscape = ps.orientation === 'landscape';
+        const topIn = Number(ps.top) || 0;
+        const rightIn = Number(ps.right) || 0;
+        const bottomIn = Number(ps.bottom) || 0;
+        const leftIn = Number(ps.left) || 0;
+        const centerH = ps.centerHorizontally !== false;
+        const centerV = Boolean(ps.centerVertically);
+        const fitOne = ps.fitToOnePage !== false;
+
+        let pageStyleEl = document.getElementById('deliveryPrintPageStyle');
+        if (!pageStyleEl) {
+          pageStyleEl = document.createElement('style');
+          pageStyleEl.id = 'deliveryPrintPageStyle';
+          document.head.appendChild(pageStyleEl);
+        }
+        pageStyleEl.textContent = `@page { size: A4 ${isLandscape ? 'landscape' : 'portrait'}; margin: ${topIn}in ${rightIn}in ${bottomIn}in ${leftIn}in; }`;
+
+        // Measure each delivery note at its natural 1000px layout width, then
+        // scale proportionally with CSS zoom to match Page Setup (fit, margins, center).
+        document.body.classList.add('is-measuring-print');
+        await new Promise((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(resolve)),
+        );
+
+        const PX_PER_MM = 96 / 25.4;
+        const PX_PER_IN = 96;
+        const pageW = (isLandscape ? 297 : 210) * PX_PER_MM;
+        const pageH = (isLandscape ? 210 : 297) * PX_PER_MM;
+        const printableW = Math.max(
+          200,
+          pageW - (leftIn + rightIn) * PX_PER_IN,
+        );
+        const printableH = Math.max(
+          200,
+          pageH - (topIn + bottomIn) * PX_PER_IN,
+        );
+        const BASE_WIDTH_PX = 1000;
+        const TARGET_WIDTH_PX = Math.max(200, printableW - 6);
+        const TARGET_HEIGHT_PX = Math.max(200, printableH - 8);
+
+        const pages = Array.from(container.querySelectorAll('.print-page'));
+        pages.forEach((pageEl) => {
+          pageEl.style.alignItems = centerH ? 'center' : 'flex-start';
+          pageEl.style.justifyContent = centerV ? 'center' : 'flex-start';
+          pageEl.style.minHeight = centerV
+            ? `${Math.floor(TARGET_HEIGHT_PX)}px`
+            : '';
+
+          const paper = pageEl.querySelector('.delivery-note-paper');
+          if (!paper) return;
+          paper.style.width = `${BASE_WIDTH_PX}px`;
+          paper.style.marginLeft = centerH ? 'auto' : '0';
+          paper.style.marginRight = centerH ? 'auto' : '0';
+          paper.style.zoom = '';
+          const naturalHeight = paper.getBoundingClientRect().height;
+          const scaleW = TARGET_WIDTH_PX / BASE_WIDTH_PX;
+          const scaleH =
+            fitOne && naturalHeight > 0 ? TARGET_HEIGHT_PX / naturalHeight : 1;
+          const scale = Math.max(
+            0.35,
+            Math.floor(Math.min(scaleW, scaleH, 1) * 100) / 100,
+          );
+          paper.style.zoom = String(scale);
+        });
+        document.body.classList.remove('is-measuring-print');
+      }
+
+      await new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      );
+
+      const cleanup = () => {
+        document.body.classList.remove('is-measuring-print');
+        document.body.classList.remove('is-printing-delivery');
+        setPrintTrips(null);
+      };
+
+      document.body.classList.add('is-printing-delivery');
+      window.addEventListener('afterprint', cleanup, {once: true});
+      try {
+        window.print();
+      } catch (error) {
+        window.removeEventListener('afterprint', cleanup);
+        cleanup();
+        showToast(
+          error instanceof Error ? error.message : 'Không thể mở hộp thoại in.',
+        );
+      }
+    },
+    [pageSetup, showToast],
+  );
+
+  const handlePrintCurrent = useCallback(() => {
+    if (!activeTrip) {
+      showToast('Chưa có biên bản để in. Tải file TRUCK INFO trước.');
+      return;
+    }
+    handlePrintTrips([activeTrip]);
+  }, [activeTrip, handlePrintTrips, showToast]);
+
+  const handlePrintAll = useCallback(() => {
+    if (trips.length === 0) {
+      showToast('Chưa có chuyến nào để in.');
+      return;
+    }
+    handlePrintTrips(trips);
+  }, [trips, handlePrintTrips, showToast]);
+
+  // Ctrl+P prints only the active delivery note cleanly
+  useEffect(() => {
+    const handlePrintShortcut = (e) => {
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        !e.shiftKey &&
+        !e.altKey &&
+        e.key.toLowerCase() === 'p'
+      ) {
+        if (!activeTrip) return;
+        e.preventDefault();
+        handlePrintCurrent();
+      }
+    };
+    window.addEventListener('keydown', handlePrintShortcut);
+    return () => window.removeEventListener('keydown', handlePrintShortcut);
+  }, [activeTrip, handlePrintCurrent]);
+
   const handleExportCurrent = async () => {
     if (!activeTrip) {
       showToast('Chưa có biên bản để xuất. Tải file TRUCK INFO trước.');
@@ -189,7 +547,11 @@ export function DeliveryPage({
       return;
     }
     try {
-      const fileName = await exportTripPaperToXlsx(activeTrip, paperRef.current);
+      const fileName = await exportTripPaperToXlsx(
+        activeTrip,
+        paperRef.current,
+        pageSetup,
+      );
       showToast(
         `Đã xuất biên bản ExcelJS: ${fileName} (Sheet: ${activeTrip.sheetTab})`,
       );
@@ -262,6 +624,7 @@ export function DeliveryPage({
             sourceTable,
             exportedTable,
             worksheetName,
+            pageSetup,
           );
         }
 
@@ -340,6 +703,7 @@ export function DeliveryPage({
           shipmentInputRef={shipmentInputRef}
           truckStatus={truckStatus}
           isImportingTruck={isImportingTruck}
+          isImportingShipment={isImportingShipment}
           shipmentFiles={shipmentFiles}
           modelTotals={modelTotals}
           tripsCount={trips.length}
@@ -375,12 +739,20 @@ export function DeliveryPage({
               </span>
               {activeFamily && familyVersions.length > 0 && (
                 <>
-                  <select
-                    className="preview-version-select"
-                    aria-label="Chọn phiên bản mẫu biên bản"
+                  <Select
+                    size="pill"
+                    ariaLabel="Chọn phiên bản mẫu biên bản"
                     value={schemaCtx?.selectedVersionId || ''}
-                    onChange={(e) => {
-                      const nextVersionId = e.target.value;
+                    menuMinWidth={190}
+                    options={familyVersions.map((v) => ({
+                      value: v.versionId,
+                      label: `v${v.version}`,
+                      badge:
+                        v.versionId === activeFamily.activeVersionId
+                          ? 'Đang dùng'
+                          : '',
+                    }))}
+                    onChange={(nextVersionId) => {
                       if (activeTrip) {
                         store.setTripTemplateVersion(
                           activeTrip.id,
@@ -393,16 +765,7 @@ export function DeliveryPage({
                         );
                       }
                     }}
-                  >
-                    {familyVersions.map((v) => (
-                      <option key={v.versionId} value={v.versionId}>
-                        v{v.version}
-                        {v.versionId === activeFamily.activeVersionId
-                          ? ' · Đang dùng'
-                          : ''}
-                      </option>
-                    ))}
-                  </select>
+                  />
                   {schemaCtx?.isDraftPreview && (
                     <span className="preview-draft-pill">
                       Đang xem thử nháp
@@ -442,6 +805,9 @@ export function DeliveryPage({
             trip={previewTrip}
             isBlank={isBlank}
             totalTrips={trips.length}
+            onOpenPageSetup={onOpenPageSetup}
+            onPrintCurrent={handlePrintCurrent}
+            onPrintAll={handlePrintAll}
             onExportCurrent={handleExportCurrent}
             onExportAll={handleExportAll}
           />
@@ -462,10 +828,20 @@ export function DeliveryPage({
             ref={paperRef}
             trip={previewTrip}
             layoutOverride={schemaCtx?.renderLayout || null}
+            defaultSignature={store.defaultSignature}
             selectedCells={selectedCells}
             onSelectCell={handleSelectCell}
+            onFocusEditableCell={handleFocusEditableCell}
             onContextMenuCell={handleContextMenuCell}
             onDoubleClickEditableCell={handleDoubleClickEditableCell}
+            onUpdateTripField={(field, val) => {
+              if (!activeTrip) return;
+              updateTripField(activeTrip.id, field, val);
+            }}
+            onCommitTripFieldHistory={(field, before, after) => {
+              if (!activeTrip) return;
+              recordTripFieldHistory(activeTrip.id, field, before, after);
+            }}
             onOpenSignature={() => {
               if (!activeTrip) {
                 showToast('Tải file TRUCK INFO trước khi ký xác nhận.');
@@ -482,6 +858,8 @@ export function DeliveryPage({
                 ? activeTrip.operationFormatting?.[activeCellKey]
                 : undefined
             }
+            pendingAction={pendingToolbarAction}
+            onActionHandled={clearPendingToolbarAction}
             onApplyFormat={handleApplyFormat}
             onToggleFormat={handleToggleFormat}
             onClose={closeToolbar}
@@ -509,10 +887,32 @@ export function DeliveryPage({
               templateManager?.getSchemaForTrip(exportingTrip)?.renderLayout ||
               null
             }
+            defaultSignature={store.defaultSignature}
             selectedCells={[]}
           />
         </div>
       )}
+
+      {/* Print-only portal rendered straight into document.body */}
+      {printTrips &&
+        createPortal(
+          <div className="print-only-container" ref={printContainerRef}>
+            {printTrips.map((trip) => (
+              <div className="print-page" key={trip.id}>
+                <DeliveryNotePaper
+                  trip={trip}
+                  layoutOverride={
+                    templateManager?.getSchemaForTrip(trip)?.renderLayout ||
+                    null
+                  }
+                  defaultSignature={store.defaultSignature}
+                  selectedCells={[]}
+                />
+              </div>
+            ))}
+          </div>,
+          document.body,
+        )}
     </section>
   );
 }

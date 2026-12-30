@@ -1,4 +1,4 @@
-import {useEffect, useState} from 'react';
+import {useCallback, useEffect, useState} from 'react';
 import {STORAGE_KEYS} from '../constants/storageKeys';
 
 export function useTheme() {
@@ -21,8 +21,20 @@ export function useTheme() {
     }
   }, [theme]);
 
-  const toggleTheme = () =>
-    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+  const toggleTheme = useCallback(() => {
+    const root = document.documentElement;
+    root.classList.add('theme-switching');
+    const next = root.classList.contains('dark') ? 'light' : 'dark';
+    root.classList.toggle('dark', next === 'dark');
+    setTheme(next);
+    // Force style recalculation while transitions are disabled so every element flips atomically
+    window.getComputedStyle(document.body).backgroundColor;
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        root.classList.remove('theme-switching');
+      });
+    });
+  }, []);
 
   return {theme, isDark: theme === 'dark', toggleTheme};
 }

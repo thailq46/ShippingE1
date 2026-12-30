@@ -58,9 +58,7 @@ export async function parseTemplatesBackupFile(file) {
     );
   }
 
-  const invalidFamily = parsed.families.find(
-    (f) => !f?.familyId || !f?.name,
-  );
+  const invalidFamily = parsed.families.find((f) => !f?.familyId || !f?.name);
   if (invalidFamily) {
     throw new Error('Có hãng trong file JSON thiếu familyId hoặc name.');
   }

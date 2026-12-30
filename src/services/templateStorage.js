@@ -53,7 +53,10 @@ function openIndexedDB() {
     }
     let request;
     try {
-      request = window.indexedDB.open(STORAGE_KEYS.TEMPLATE_DB_NAME, DB_VERSION);
+      request = window.indexedDB.open(
+        STORAGE_KEYS.TEMPLATE_DB_NAME,
+        DB_VERSION,
+      );
     } catch (error) {
       reject(error);
       return;
@@ -98,7 +101,8 @@ function idbPutMany(db, storeName, items, clearFirst = false) {
     items.forEach((item) => store.put(item));
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
-    tx.onabort = () => reject(tx.error || new Error('Giao dịch IndexedDB bị hủy.'));
+    tx.onabort = () =>
+      reject(tx.error || new Error('Giao dịch IndexedDB bị hủy.'));
   });
 }
 
@@ -169,7 +173,9 @@ export async function saveVersion(version) {
     return;
   }
   const current = readLocalFallback();
-  const next = current.versions.filter((v) => v.versionId !== version.versionId);
+  const next = current.versions.filter(
+    (v) => v.versionId !== version.versionId,
+  );
   next.push(stripBinaryForLocalStorage(version));
   writeLocalFallback(current.families, next);
 }

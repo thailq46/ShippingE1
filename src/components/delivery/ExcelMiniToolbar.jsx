@@ -1,14 +1,68 @@
-import {useState} from 'react';
 import {AlignCenter, AlignLeft, AlignRight} from 'lucide-react';
+import {useEffect, useRef, useState} from 'react';
 import {ExcelColorMenu} from './ExcelColorMenu';
+
+export const FONT_SIZES = [10, 11, 12, 14, 16, 18, 20];
 
 export function ExcelMiniToolbar({
   position,
   format,
+  pendingAction,
+  onActionHandled,
   onApplyFormat,
   onToggleFormat,
+  onClose,
 }) {
   const [palette, setPalette] = useState(null);
+  const fontSelectRef = useRef(null);
+  const fontColorBtnRef = useRef(null);
+  const fillColorBtnRef = useRef(null);
+
+  useEffect(() => {
+    if (!position) {
+      setPalette(null);
+    }
+  }, [position]);
+
+  useEffect(() => {
+    if (!position || !pendingAction) return;
+    if (pendingAction.type === 'fontFamily' && fontSelectRef.current) {
+      fontSelectRef.current.focus();
+      try {
+        fontSelectRef.current.showPicker?.();
+      } catch {
+        // showPicker may be blocked on some browsers
+      }
+      onActionHandled?.();
+      return;
+    }
+    if (pendingAction.type === 'fontColor' && fontColorBtnRef.current) {
+      const rect = fontColorBtnRef.current.getBoundingClientRect();
+      setPalette({kind: 'fontColor', rect});
+      onActionHandled?.();
+      return;
+    }
+    if (pendingAction.type === 'fillColor' && fillColorBtnRef.current) {
+      const rect = fillColorBtnRef.current.getBoundingClientRect();
+      setPalette({kind: 'fillColor', rect});
+      onActionHandled?.();
+    }
+  }, [position, pendingAction, onActionHandled]);
+
+  useEffect(() => {
+    if (!position && !palette) return;
+    const handleEsc = (e) => {
+      if (e.key !== 'Escape') return;
+      if (palette) {
+        e.stopPropagation();
+        setPalette(null);
+      } else {
+        onClose?.();
+      }
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [position, palette, onClose]);
 
   if (!position) return null;
 
@@ -25,8 +79,9 @@ export function ExcelMiniToolbar({
         onClick={(e) => e.stopPropagation()}
       >
         <select
+          ref={fontSelectRef}
           aria-label="Phông chữ"
-          title="Phông chữ"
+          title="Phông chữ (Ctrl+Shift+F)"
           value={format?.fontFamily || ''}
           onChange={(e) => onApplyFormat('fontFamily', e.target.value)}
         >
@@ -38,11 +93,11 @@ export function ExcelMiniToolbar({
 
         <select
           aria-label="Cỡ chữ"
-          title="Cỡ chữ"
+          title="Cỡ chữ (Giảm: Ctrl+Shift+< · Tăng: Ctrl+Shift+>)"
           value={String(format?.fontSize || '12')}
           onChange={(e) => onApplyFormat('fontSize', e.target.value)}
         >
-          {[10, 11, 12, 14, 16, 18, 20].map((s) => (
+          {FONT_SIZES.map((s) => (
             <option key={s} value={s}>
               {s}
             </option>
@@ -54,7 +109,8 @@ export function ExcelMiniToolbar({
         <button
           type="button"
           className={`mini-format-button${format?.bold ? ' is-active' : ''}`}
-          title="In đậm"
+          title="In đậm (Ctrl+B)"
+          onMouseDown={(e) => e.preventDefault()}
           onClick={() => onToggleFormat('bold')}
         >
           <strong>B</strong>
@@ -62,7 +118,8 @@ export function ExcelMiniToolbar({
         <button
           type="button"
           className={`mini-format-button${format?.italic ? ' is-active' : ''}`}
-          title="In nghiêng"
+          title="In nghiêng (Ctrl+I)"
+          onMouseDown={(e) => e.preventDefault()}
           onClick={() => onToggleFormat('italic')}
         >
           <em>I</em>
@@ -70,7 +127,8 @@ export function ExcelMiniToolbar({
         <button
           type="button"
           className={`mini-format-button${format?.underline ? ' is-active' : ''}`}
-          title="Gạch chân"
+          title="Gạch chân (Ctrl+U)"
+          onMouseDown={(e) => e.preventDefault()}
           onClick={() => onToggleFormat('underline')}
         >
           <u>U</u>
@@ -81,7 +139,8 @@ export function ExcelMiniToolbar({
         <button
           type="button"
           className={`mini-format-button mini-alignment-button${format?.alignment === 'left' ? ' is-active' : ''}`}
-          title="Căn trái"
+          title="Căn trái (Ctrl+Shift+L)"
+          onMouseDown={(e) => e.preventDefault()}
           onClick={() => onApplyFormat('alignment', 'left')}
         >
           <AlignLeft size={16} />
@@ -89,7 +148,8 @@ export function ExcelMiniToolbar({
         <button
           type="button"
           className={`mini-format-button mini-alignment-button${format?.alignment === 'center' ? ' is-active' : ''}`}
-          title="Căn giữa"
+          title="Căn giữa (Ctrl+Shift+E)"
+          onMouseDown={(e) => e.preventDefault()}
           onClick={() => onApplyFormat('alignment', 'center')}
         >
           <AlignCenter size={16} />
@@ -97,16 +157,19 @@ export function ExcelMiniToolbar({
         <button
           type="button"
           className={`mini-format-button mini-alignment-button${format?.alignment === 'right' ? ' is-active' : ''}`}
-          title="Căn phải"
+          title="Căn phải (Ctrl+Shift+R)"
+          onMouseDown={(e) => e.preventDefault()}
           onClick={() => onApplyFormat('alignment', 'right')}
         >
           <AlignRight size={16} />
         </button>
 
         <button
+          ref={fontColorBtnRef}
           type="button"
           className="mini-color-control"
-          title="Màu chữ"
+          title="Màu chữ (Alt+Shift+A)"
+          onMouseDown={(e) => e.preventDefault()}
           onClick={(e) => {
             e.stopPropagation();
             const rect = e.currentTarget.getBoundingClientRect();
@@ -130,9 +193,11 @@ export function ExcelMiniToolbar({
         </button>
 
         <button
+          ref={fillColorBtnRef}
           type="button"
           className="mini-color-control"
-          title="Màu nền"
+          title="Màu nền (Alt+Shift+H)"
+          onMouseDown={(e) => e.preventDefault()}
           onClick={(e) => {
             e.stopPropagation();
             const rect = e.currentTarget.getBoundingClientRect();

@@ -197,9 +197,14 @@ function parseTruckDetails(truckInfo, truckNo) {
     ),
   );
   const plateFromInfo = vehicleSegment
-    ? vehicleSegment.replace(/^\s*\d+(?:[.,]\d+)?\s*T\s*/i, '').trim()
+    ? vehicleSegment
+        .replace(
+          /^\s*(?:\d+(?:[.,]\d+)?\s*T|BKS|BSX|BI[EỂ]N\s*S[OỐ])\s*[:：-]?\s*/i,
+          '',
+        )
+        .trim()
     : '';
-  const idPattern = /\b(?:CMT|CMND|DRIVER\s*ID|ID)\b/i;
+  const idPattern = /\b(?:CCCD|CMT|CMND|DRIVER\s*ID|ID)\b/i;
   const sealPattern = /\bSEAL\b/i;
   const phonePattern = /\b(?:\+?84|0)[\d\s.-]{7,15}\b/;
   const phoneSegment = segments.find(
@@ -227,6 +232,33 @@ function parseTruckDetails(truckInfo, truckNo) {
   };
 }
 
+function buildMergeLookup(worksheet) {
+  const merges = worksheet['!merges'] || [];
+  const lookup = new Map();
+  merges.forEach((range) => {
+    const key = `${range.s.r}:${range.s.c}-${range.e.r}:${range.e.c}`;
+    for (let r = range.s.r; r <= range.e.r; r += 1) {
+      for (let c = range.s.c; c <= range.e.c; c += 1) {
+        lookup.set(`${r}:${c}`, {key, range});
+      }
+    }
+  });
+  return lookup;
+}
+
+function getCellMerge(mergeLookup, sheetRow, sheetCol) {
+  if (sheetCol < 0) return null;
+  return mergeLookup.get(`${sheetRow}:${sheetCol}`) || null;
+}
+
+function isNewMergeBlock(prevMerge, nextMerge, sheetRow, hasRawValue) {
+  if (!prevMerge) return false;
+  if (nextMerge) return nextMerge.key !== prevMerge.key;
+  const isOutsidePrev =
+    sheetRow < prevMerge.range.s.r || sheetRow > prevMerge.range.e.r;
+  return isOutsidePrev && hasRawValue;
+}
+
 function formatSheetTab(dateStr, timeStr) {
   const [day, month] = dateStr.split('/');
   const datePart = day && month ? `${Number(day)}.${Number(month)}` : '';
@@ -243,11 +275,15 @@ export function parseTruckInfoWorkbook(arrayBuffer) {
   if (!sheetName) throw new Error('File Excel không có sheet nào.');
 
   const worksheet = workbook.Sheets[sheetName];
+  const sheetRange = worksheet['!ref']
+    ? XLSX.utils.decode_range(worksheet['!ref'])
+    : {s: {r: 0, c: 0}};
+  const mergeLookup = buildMergeLookup(worksheet);
   const rows = XLSX.utils.sheet_to_json(worksheet, {
     header: 1,
     raw: true,
     defval: '',
-    blankrows: false,
+    blankrows: true,
   });
   if (rows.length === 0) throw new Error('Sheet đầu tiên đang trống.');
 
@@ -256,12 +292,18 @@ export function parseTruckInfoWorkbook(arrayBuffer) {
   const lastValues = Object.create(null);
   const groupingColumns = ['date', 'forwarder', 'pickupTime'];
   let lastGroupValues = null;
-  const groups = new Map();
+  const groups = [];
+  let activeGroup = null;
   let invoiceCount = 0;
 
-  for (let rowIndex = headerRowIndex + 1; rowIndex < rows.length; rowIndex += 1) {
-    const row = rows[rowIndex];
-    const values = Object.fromEntries(
+  for (
+    let rowIndex = headerRowIndex + 1;
+    rowIndex < rows.length;
+    rowIndex += 1
+  ) {
+    const row = rows[rowIndex] || [];
+    const sheetRow = sheetRange.s.r + rowIndex;
+    const rawValues = Object.fromEntries(
       Object.entries(columnIndices).map(([key, columnIndex]) => [
         key,
         columnIndex < 0
@@ -272,20 +314,112 @@ export function parseTruckInfoWorkbook(arrayBuffer) {
       ]),
     );
 
-    const startsNewTrip =
+    const rowMerges = {
+      pickupTime: getCellMerge(
+        mergeLookup,
+        sheetRow,
+        sheetRange.s.c + columnIndices.pickupTime,
+      ),
+      totalPallet: getCellMerge(
+        mergeLookup,
+        sheetRow,
+        sheetRange.s.c + columnIndices.totalPallet,
+      ),
+      truckNo: getCellMerge(
+        mergeLookup,
+        sheetRow,
+        sheetRange.s.c + columnIndices.truckNo,
+      ),
+      truckInfo: getCellMerge(
+        mergeLookup,
+        sheetRow,
+        sheetRange.s.c + columnIndices.truckInfo,
+      ),
+    };
+
+    if (!rawValues.invoice) {
+      groupingColumns.forEach((key) => {
+        if (rawValues[key]) lastValues[key] = rawValues[key];
+      });
+      continue;
+    }
+
+    const rawTotalPallet = parseNumber(rawValues.totalPallet);
+    const rawTruckNoNorm = normalizeHeader(rawValues.truckNo);
+    const rawTruckInfoNorm = normalizeHeader(rawValues.truckInfo);
+
+    const groupFieldChanged =
       lastGroupValues &&
       groupingColumns.some(
         (key) =>
-          values[key] &&
-          normalizeTripGroupValue(key, values[key]) !==
+          rawValues[key] &&
+          normalizeTripGroupValue(key, rawValues[key]) !==
             normalizeTripGroupValue(key, lastGroupValues[key]),
       );
+
+    const reachedTripPalletTotal =
+      activeGroup &&
+      activeGroup.sourceTotal != null &&
+      activeGroup.sourceTotal > 0 &&
+      activeGroup.palletSum + 1e-9 >= activeGroup.sourceTotal;
+
+    const totalPalletChanged =
+      activeGroup &&
+      rawTotalPallet != null &&
+      activeGroup.sourceTotal != null &&
+      rawTotalPallet !== activeGroup.sourceTotal;
+
+    const mergeBoundaryCrossed =
+      activeGroup &&
+      (isNewMergeBlock(
+        activeGroup.merges.totalPallet,
+        rowMerges.totalPallet,
+        sheetRow,
+        Boolean(rawValues.totalPallet),
+      ) ||
+        isNewMergeBlock(
+          activeGroup.merges.pickupTime,
+          rowMerges.pickupTime,
+          sheetRow,
+          Boolean(rawValues.pickupTime),
+        ) ||
+        isNewMergeBlock(
+          activeGroup.merges.truckInfo,
+          rowMerges.truckInfo,
+          sheetRow,
+          Boolean(rawValues.truckInfo),
+        ) ||
+        isNewMergeBlock(
+          activeGroup.merges.truckNo,
+          rowMerges.truckNo,
+          sheetRow,
+          Boolean(rawValues.truckNo),
+        ));
+
+    const truckChanged =
+      activeGroup &&
+      ((rawTruckNoNorm &&
+        activeGroup.truckNoNorm &&
+        rawTruckNoNorm !== activeGroup.truckNoNorm) ||
+        (rawTruckInfoNorm &&
+          activeGroup.truckInfoNorm &&
+          rawTruckInfoNorm !== activeGroup.truckInfoNorm));
+
+    const startsNewTrip =
+      !activeGroup ||
+      groupFieldChanged ||
+      reachedTripPalletTotal ||
+      totalPalletChanged ||
+      mergeBoundaryCrossed ||
+      truckChanged;
+
     if (startsNewTrip) {
       fillDownColumns
         .filter((key) => !groupingColumns.includes(key))
         .forEach((key) => delete lastValues[key]);
     }
 
+    const values = {...rawValues};
     groupingColumns.forEach((key) => {
       if (values[key]) lastValues[key] = values[key];
       else values[key] = lastValues[key] || '';
@@ -299,9 +433,8 @@ export function parseTruckInfoWorkbook(arrayBuffer) {
       if (values[key]) lastValues[key] = values[key];
       else values[key] = lastValues[key] || '';
     });
-    if (!values.invoice) continue;
 
-    const excelRow = rowIndex + 1;
+    const excelRow = sheetRow + 1;
     if (!values.date) {
       throw new Error(
         `Dòng ${excelRow}: thiếu Ship Date cho INV ${values.invoice}.`,
@@ -332,16 +465,10 @@ export function parseTruckInfoWorkbook(arrayBuffer) {
     }
 
     const metadata = FORM_METADATA[formType];
-    const groupKey = [
-      normalizeHeader(metadata.forwarder),
-      dateStr,
-      timeStr,
-    ].join('\u001f');
-    let group = groups.get(groupKey);
-    if (!group) {
-      group = {
+    if (startsNewTrip) {
+      activeGroup = {
         trip: {
-          id: `trip-${formType}-${groups.size + 1}`,
+          id: `trip-${formType}-${groups.length + 1}`,
           forwarder: metadata.forwarder,
           displayForwarder: metadata.displayForwarder,
           templateFile: metadata.templateFile,
@@ -372,20 +499,44 @@ export function parseTruckInfoWorkbook(arrayBuffer) {
           rows: [],
         },
         sourceTotal: null,
+        palletSum: 0,
+        truckNoNorm: '',
+        truckInfoNorm: '',
+        merges: {
+          pickupTime: null,
+          totalPallet: null,
+          truckNo: null,
+          truckInfo: null,
+        },
       };
-      groups.set(groupKey, group);
+      groups.push(activeGroup);
+    }
+
+    Object.keys(rowMerges).forEach((key) => {
+      if (!activeGroup.merges[key] && rowMerges[key]) {
+        activeGroup.merges[key] = rowMerges[key];
+      }
+    });
+    if (!activeGroup.truckNoNorm && rawTruckNoNorm) {
+      activeGroup.truckNoNorm = rawTruckNoNorm;
+    }
+    if (!activeGroup.truckInfoNorm && rawTruckInfoNorm) {
+      activeGroup.truckInfoNorm = rawTruckInfoNorm;
     }
 
     const vehicle = parseTruckDetails(values.truckInfo, values.truckNo);
     ['plate', 'driver', 'phone', 'seal', 'driverId'].forEach((key) => {
-      if (!group.trip[key] && vehicle[key]) group.trip[key] = vehicle[key];
+      if (!activeGroup.trip[key] && vehicle[key]) {
+        activeGroup.trip[key] = vehicle[key];
+      }
     });
     const totalPallet = parseNumber(values.totalPallet);
-    if (group.sourceTotal == null && totalPallet != null) {
-      group.sourceTotal = totalPallet;
+    if (activeGroup.sourceTotal == null && totalPallet != null) {
+      activeGroup.sourceTotal = totalPallet;
     }
-    group.trip.rows.push({
-      no: group.trip.rows.length + 1,
+    activeGroup.palletSum += parseNumber(values.palletQty) || 0;
+    activeGroup.trip.rows.push({
+      no: activeGroup.trip.rows.length + 1,
       dnn: values.invoice,
       plts: values.palletQty,
       box: values.cartonQty,
@@ -403,7 +554,7 @@ export function parseTruckInfoWorkbook(arrayBuffer) {
     invoiceCount += 1;
   }
 
-  const trips = Array.from(groups.values(), ({trip, sourceTotal}) => {
+  const trips = groups.map(({trip, sourceTotal}) => {
     const calculatedTotal = trip.rows.reduce(
       (sum, row) => sum + (parseNumber(row.plts) || 0),
       0,

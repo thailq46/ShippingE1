@@ -1,4 +1,3 @@
-import {useEffect, useMemo, useRef, useState} from 'react';
 import {
   AlertTriangle,
   ArrowDown,
@@ -8,6 +7,7 @@ import {
   Copy,
   Database,
   Download,
+  Equal,
   Eye,
   EyeOff,
   FileSpreadsheet,
@@ -21,14 +21,15 @@ import {
   SlidersHorizontal,
   Trash2,
   Upload,
-  Equal,
 } from 'lucide-react';
-import {Modal} from '../common/Modal';
+import {useEffect, useMemo, useRef, useState} from 'react';
 import {
   DATA_FIELD_OPTIONS,
   cloneSchema,
   rebuildQuantityCells,
 } from '../../data/defaultTemplates';
+import {Modal} from '../common/Modal';
+import {Select} from '../common/Select';
 
 function formatDateTime(iso) {
   if (!iso) return 'Chưa có';
@@ -719,16 +720,18 @@ export function TemplateModal({open, manager, onClose, onPreviewApplied}) {
 
                         <div className="tm-field">
                           <label htmlFor="tmUnitLabel">Đơn vị tính</label>
-                          <select
+                          <Select
                             id="tmUnitLabel"
                             value={draftSchema.unitLabel || 'Pallet'}
-                            onChange={(e) =>
-                              updateSchemaField('unitLabel', e.target.value)
+                            options={[
+                              {value: 'Pallet', label: 'Pallet'},
+                              {value: 'CTNs', label: 'CTNs'},
+                            ]}
+                            onChange={(val) =>
+                              updateSchemaField('unitLabel', val)
                             }
-                          >
-                            <option value="Pallet">Pallet</option>
-                            <option value="CTNs">CTNs</option>
-                          </select>
+                            menuMinWidth={180}
+                          />
                         </div>
 
                         <div className="tm-field span-2">
@@ -752,19 +755,18 @@ export function TemplateModal({open, manager, onClose, onPreviewApplied}) {
                           <label htmlFor="tmWarehouseLabel">
                             Nhãn vai trò cột đầu chữ ký
                           </label>
-                          <select
+                          <Select
                             id="tmWarehouseLabel"
                             value={draftSchema.warehouseLabel || 'Warehouse'}
-                            onChange={(e) =>
-                              updateSchemaField(
-                                'warehouseLabel',
-                                e.target.value,
-                              )
+                            options={[
+                              {value: 'Warehouse', label: 'Warehouse'},
+                              {value: 'Logistics', label: 'Logistics'},
+                            ]}
+                            onChange={(val) =>
+                              updateSchemaField('warehouseLabel', val)
                             }
-                          >
-                            <option value="Warehouse">Warehouse</option>
-                            <option value="Logistics">Logistics</option>
-                          </select>
+                            menuMinWidth={180}
+                          />
                         </div>
 
                         <div className="tm-field">
@@ -874,7 +876,9 @@ export function TemplateModal({open, manager, onClose, onPreviewApplied}) {
                           Hiện có <strong>{draftSchema.columns.length}</strong>{' '}
                           cột
                         </span>
-                        <div style={{display: 'flex', gap: 8, flexWrap: 'wrap'}}>
+                        <div
+                          style={{display: 'flex', gap: 8, flexWrap: 'wrap'}}
+                        >
                           <button
                             type="button"
                             className="btn btn-sm"
@@ -949,19 +953,18 @@ export function TemplateModal({open, manager, onClose, onPreviewApplied}) {
                                   />
                                 </td>
                                 <td>
-                                  <select
-                                    className="tm-col-select"
+                                  <Select
+                                    size="compact"
                                     value={col.key}
-                                    onChange={(e) =>
-                                      updateColumn(idx, {key: e.target.value})
+                                    options={DATA_FIELD_OPTIONS}
+                                    searchable
+                                    searchPlaceholder="Tìm trường dữ liệu..."
+                                    ariaLabel="Trường map dữ liệu"
+                                    menuMinWidth={268}
+                                    onChange={(val) =>
+                                      updateColumn(idx, {key: val})
                                     }
-                                  >
-                                    {DATA_FIELD_OPTIONS.map((opt) => (
-                                      <option key={opt.value} value={opt.value}>
-                                        {opt.label}
-                                      </option>
-                                    ))}
-                                  </select>
+                                  />
                                 </td>
                                 <td style={{textAlign: 'right'}}>
                                   <input
@@ -1060,7 +1063,9 @@ export function TemplateModal({open, manager, onClose, onPreviewApplied}) {
                       const isActive =
                         ver.versionId === selectedFamily.activeVersionId;
                       const colNames = (ver.schema?.columns || [])
-                        .map((c) => String(c.label || c.key).replace(/\n/g, ' '))
+                        .map((c) =>
+                          String(c.label || c.key).replace(/\n/g, ' '),
+                        )
                         .join(', ');
                       const vSync = syncStatusMeta(ver.syncStatus);
 
@@ -1082,7 +1087,9 @@ export function TemplateModal({open, manager, onClose, onPreviewApplied}) {
                               <span className="ev-pill neutral">
                                 {sourceTypeLabel(ver.sourceType)}
                               </span>
-                              <span className={`tm-sync-chip ${vSync.className}`}>
+                              <span
+                                className={`tm-sync-chip ${vSync.className}`}
+                              >
                                 {vSync.label}
                               </span>
                             </div>

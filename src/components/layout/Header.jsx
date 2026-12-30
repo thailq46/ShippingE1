@@ -15,7 +15,9 @@ export function Header({
   const title =
     activeView === 'dashboard'
       ? 'Dashboard'
-      : 'Hệ thống Tạo Biên Bản Giao Hàng Tự Động';
+      : activeView === 'orderPacking'
+        ? 'Order Packing & Chia Pallet'
+        : 'Hệ thống Tạo Biên Bản Giao Hàng Tự Động';
 
   return (
     <header className="app-header">

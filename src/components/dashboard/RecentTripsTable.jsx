@@ -58,7 +58,9 @@ export function RecentTripsTable({trips, onOpenTrip}) {
                     </td>
                     <td>{trip.plate || '—'}</td>
                     <td>{trip.driver || '—'}</td>
-                    <td>{Array.isArray(trip.rows) ? trip.rows.length : 0} INV</td>
+                    <td>
+                      {Array.isArray(trip.rows) ? trip.rows.length : 0} INV
+                    </td>
                     <td>
                       <strong>{metric}</strong>
                     </td>

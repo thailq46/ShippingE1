@@ -21,7 +21,10 @@ const HEADER_DICTIONARY = [
   {key: 'qty', patterns: [/^qty/i, /\bquantity\b/i, /\bpcs\b/i]},
   {key: 'cdsNo', patterns: [/\bcds\b/i, /\bbooking\b/i]},
   {key: 'trackingNo', patterns: [/\btracking\b/i, /\bawb\b/i]},
-  {key: 'truckNo', patterns: [/\btruck\s*no\b/i, /\bso\s*xe\b/i, /\bbien\s*so\b/i]},
+  {
+    key: 'truckNo',
+    patterns: [/\btruck\s*no\b/i, /\bso\s*xe\b/i, /\bbien\s*so\b/i],
+  },
 ];
 
 function stripAccents(str) {

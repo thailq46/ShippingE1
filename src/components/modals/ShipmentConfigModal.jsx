@@ -58,8 +58,8 @@ export function ShipmentConfigModal({
       <p>
         Nhập tên tiêu đề trong file Shipment. Có thể nhập nhiều tên thay thế,
         phân cách bằng dấu phẩy. Cấu hình được lưu trên trình duyệt và tự áp
-        dụng cho các file đã tải lên. Nếu có nhiều tên trùng trong cùng file,
-        ưu tiên tên được liệt kê trước.
+        dụng cho các file đã tải lên. Nếu có nhiều tên trùng trong cùng file, ưu
+        tiên tên được liệt kê trước.
       </p>
       <div className="config-grid">
         <div className="form-group">
@@ -103,9 +103,7 @@ export function ShipmentConfigModal({
             autoComplete="off"
             spellCheck={false}
             value={form.quantity}
-            onChange={(e) =>
-              setForm((f) => ({...f, quantity: e.target.value}))
-            }
+            onChange={(e) => setForm((f) => ({...f, quantity: e.target.value}))}
           />
         </div>
       </div>

@@ -9,7 +9,7 @@
  * 1. Tạo một file Google Sheets mới (VD: "DeliveryV2 Templates DB").
  * 2. Vào menu: Extensions (Tiện ích mở rộng) → Apps Script.
  * 3. Xóa code mặc định trong Code.gs, dán toàn bộ nội dung file này vào và nhấn Lưu (Ctrl+S).
- * 4. (Tùy chọn bảo mật & lưu file Excel gốc):
+ * 4. (Khuyến nghị bảo mật & lưu file Excel gốc):
  *    Vào Project Settings (bánh răng) → Script Properties → Add script property:
  *    - API_KEY          : Khóa bí mật bất kỳ (nếu đặt, mọi request phải gửi kèm apiKey khớp).
  *    - DRIVE_FOLDER_ID  : ID thư mục Google Drive để lưu file Excel mẫu gốc (khi có rawFileBase64).
@@ -21,10 +21,12 @@
  * 7. Copy đường dẫn Web App URL (dạng https://script.google.com/macros/s/.../exec)
  *    và dán vào Tab 3 "Đồng bộ Google Sheets & Sao lưu" trong DeliveryV2.
  * 8. Hai tab "Template_Families" và "Template_Versions" kèm header sẽ tự động được tạo ở request đầu tiên.
+ *    Lưu ý: Sau mỗi lần sửa Code.gs, phải chọn Deploy → Manage deployments → Edit → New version để URL áp dụng bản mới.
  */
 
 const SHEET_FAMILIES = 'Template_Families';
 const SHEET_VERSIONS = 'Template_Versions';
+const MAX_CELL_CHARS = 50000;
 
 const FAMILY_HEADERS = [
   'family_id',
@@ -99,6 +101,13 @@ function readRowsAsObjects(sheet, headers) {
   });
 }
 
+function toIsoOrString(value) {
+  if (value instanceof Date && !isNaN(value.getTime())) {
+    return value.toISOString();
+  }
+  return value == null ? '' : String(value);
+}
+
 function parseKeywords(raw) {
   if (Array.isArray(raw)) {
     return raw.map((k) => String(k || '').trim()).filter(Boolean);
@@ -116,7 +125,7 @@ function serializeFamily(row) {
     matchKeywords: parseKeywords(row.match_keywords),
     activeVersionId: String(row.active_version_id || ''),
     latestVersion: Number(row.latest_version) || 0,
-    updatedAt: String(row.updated_at || ''),
+    updatedAt: toIsoOrString(row.updated_at),
     syncStatus: 'synced',
   };
 }
@@ -126,6 +135,9 @@ function serializeVersion(row) {
   try {
     schema = JSON.parse(String(row.schema_json || '{}'));
   } catch (err) {
+    Logger.log(
+      'Failed to parse schema_json for ' + row.version_id + ': ' + err,
+    );
     schema = {};
   }
   return {
@@ -137,14 +149,30 @@ function serializeVersion(row) {
     schema: schema,
     rawFileUrl: String(row.raw_file_url || ''),
     createdBy: String(row.created_by || 'Admin'),
-    createdAt: String(row.created_at || ''),
+    createdAt: toIsoOrString(row.created_at),
     syncStatus: 'synced',
   };
 }
 
+function stringifySchemaChecked(schema) {
+  const json = JSON.stringify(schema || {});
+  if (json.length > MAX_CELL_CHARS) {
+    throw new Error(
+      'SCHEMA_TOO_LARGE: Kích thước schema (' +
+        json.length +
+        ' ký tự) vượt quá giới hạn ' +
+        MAX_CELL_CHARS +
+        ' ký tự/ô của Google Sheets.',
+    );
+  }
+  return json;
+}
+
 function saveRawFileToDrive(base64Data, fileName, mimeType) {
   const {driveFolderId} = getScriptConfig();
-  if (!driveFolderId || !base64Data || !fileName) return '';
+  if (!driveFolderId || !base64Data || !fileName) {
+    return {url: '', error: ''};
+  }
   try {
     const folder = DriveApp.getFolderById(driveFolderId);
     const bytes = Utilities.base64Decode(base64Data);
@@ -155,9 +183,11 @@ function saveRawFileToDrive(base64Data, fileName, mimeType) {
       fileName,
     );
     const file = folder.createFile(blob);
-    return file.getUrl();
+    return {url: file.getUrl(), error: ''};
   } catch (err) {
-    return '';
+    const msg = String(err && err.message ? err.message : err);
+    Logger.log('saveRawFileToDrive error: ' + msg);
+    return {url: '', error: msg};
   }
 }
 
@@ -215,7 +245,10 @@ function doGet(e) {
 
     return jsonResponse({ok: false, error: 'UNKNOWN_GET_ACTION'});
   } catch (err) {
-    return jsonResponse({ok: false, error: String(err && err.message ? err.message : err)});
+    return jsonResponse({
+      ok: false,
+      error: String(err && err.message ? err.message : err),
+    });
   }
 }
 
@@ -223,7 +256,8 @@ function doPost(e) {
   const lock = LockService.getScriptLock();
   let lockAcquired = false;
   try {
-    const rawBody = e && e.postData && e.postData.contents ? e.postData.contents : '{}';
+    const rawBody =
+      e && e.postData && e.postData.contents ? e.postData.contents : '{}';
     const body = JSON.parse(rawBody);
 
     if (!isAuthorized(body.apiKey)) {
@@ -252,37 +286,44 @@ function doPost(e) {
       const families = Array.isArray(body.families) ? body.families : [];
       const versions = Array.isArray(body.versions) ? body.versions : [];
 
-      families.forEach((f) => {
-        familiesSheet.appendRow([
-          f.familyId,
-          f.name,
-          parseKeywords(f.matchKeywords).join(', '),
-          f.activeVersionId,
-          Number(f.latestVersion) || 1,
-          f.updatedAt || nowIso,
-        ]);
-      });
+      const familyRows = families.map((f) => [
+        String(f.familyId || ''),
+        String(f.name || f.familyId || ''),
+        parseKeywords(f.matchKeywords).join(', '),
+        String(f.activeVersionId || ''),
+        Number(f.latestVersion) || 1,
+        toIsoOrString(f.updatedAt) || nowIso,
+      ]);
 
-      versions.forEach((v) => {
-        versionsSheet.appendRow([
-          v.versionId,
-          v.familyId,
-          Number(v.version) || 1,
-          v.sourceType || 'default',
-          v.changeNote || '',
-          JSON.stringify(v.schema || {}),
-          v.rawFileUrl || '',
-          v.createdBy || 'System',
-          v.createdAt || nowIso,
-        ]);
-      });
+      const versionRows = versions.map((v) => [
+        String(v.versionId || ''),
+        String(v.familyId || ''),
+        Number(v.version) || 1,
+        String(v.sourceType || 'default'),
+        String(v.changeNote || ''),
+        stringifySchemaChecked(v.schema),
+        String(v.rawFileUrl || ''),
+        String(v.createdBy || 'System'),
+        toIsoOrString(v.createdAt) || nowIso,
+      ]);
+
+      if (familyRows.length > 0) {
+        familiesSheet
+          .getRange(2, 1, familyRows.length, FAMILY_HEADERS.length)
+          .setValues(familyRows);
+      }
+      if (versionRows.length > 0) {
+        versionsSheet
+          .getRange(2, 1, versionRows.length, VERSION_HEADERS.length)
+          .setValues(versionRows);
+      }
 
       return jsonResponse({
         ok: true,
         data: {
           seeded: true,
-          familiesCount: families.length,
-          versionsCount: versions.length,
+          familiesCount: familyRows.length,
+          versionsCount: versionRows.length,
         },
       });
     }
@@ -290,8 +331,8 @@ function doPost(e) {
     if (action === 'createVersion') {
       const familyId = String(body.familyId || '').trim();
       const familyName = String(body.name || familyId).trim();
-      const matchKeywords = parseKeywords(body.matchKeywords).join(', ');
       const schema = body.schema || {};
+      const schemaJson = stringifySchemaChecked(schema);
       const sourceType = String(body.sourceType || 'manual_edit');
       const changeNote = String(body.changeNote || '');
       const createdBy = String(body.createdBy || 'Admin');
@@ -306,6 +347,13 @@ function doPost(e) {
         (f) => String(f.family_id) === familyId,
       );
 
+      const matchKeywords =
+        body.matchKeywords !== undefined
+          ? parseKeywords(body.matchKeywords).join(', ')
+          : existingFamily
+            ? String(existingFamily.match_keywords || '')
+            : '';
+
       // Server computes next version atomically to avoid version collision
       const versions = readRowsAsObjects(versionsSheet, VERSION_HEADERS);
       const maxVerInSheet = versions
@@ -317,7 +365,7 @@ function doPost(e) {
       const nextVersion = Math.max(maxVerInSheet, latestFromFamily) + 1;
       const versionId = familyId + '_v' + nextVersion;
 
-      const rawFileUrl = saveRawFileToDrive(
+      const driveResult = saveRawFileToDrive(
         body.rawFileBase64,
         body.rawFileName,
         body.rawFileMimeType,
@@ -329,8 +377,8 @@ function doPost(e) {
         nextVersion,
         sourceType,
         changeNote,
-        JSON.stringify(schema),
-        rawFileUrl,
+        schemaJson,
+        driveResult.url,
         createdBy,
         nowIso,
       ]);
@@ -364,32 +412,34 @@ function doPost(e) {
         ]);
       }
 
-      return jsonResponse({
-        ok: true,
-        data: {
-          family: {
-            familyId: familyId,
-            name: familyName,
-            matchKeywords: parseKeywords(matchKeywords),
-            activeVersionId: activeVersionId,
-            latestVersion: nextVersion,
-            updatedAt: nowIso,
-            syncStatus: 'synced',
-          },
-          version: {
-            versionId: versionId,
-            familyId: familyId,
-            version: nextVersion,
-            sourceType: sourceType,
-            changeNote: changeNote,
-            schema: schema,
-            rawFileUrl: rawFileUrl,
-            createdBy: createdBy,
-            createdAt: nowIso,
-            syncStatus: 'synced',
-          },
+      const payload = {
+        family: {
+          familyId: familyId,
+          name: familyName,
+          matchKeywords: parseKeywords(matchKeywords),
+          activeVersionId: activeVersionId,
+          latestVersion: nextVersion,
+          updatedAt: nowIso,
+          syncStatus: 'synced',
         },
-      });
+        version: {
+          versionId: versionId,
+          familyId: familyId,
+          version: nextVersion,
+          sourceType: sourceType,
+          changeNote: changeNote,
+          schema: schema,
+          rawFileUrl: driveResult.url,
+          createdBy: createdBy,
+          createdAt: nowIso,
+          syncStatus: 'synced',
+        },
+      };
+      if (driveResult.error) {
+        payload.rawFileError = driveResult.error;
+      }
+
+      return jsonResponse({ok: true, data: payload});
     }
 
     if (action === 'setActiveVersion') {
@@ -407,6 +457,16 @@ function doPost(e) {
         return jsonResponse({ok: false, error: 'FAMILY_NOT_FOUND'});
       }
 
+      const versions = readRowsAsObjects(versionsSheet, VERSION_HEADERS);
+      const matchingVersion = versions.find(
+        (v) =>
+          String(v.family_id) === familyId &&
+          String(v.version_id) === activeVersionId,
+      );
+      if (!matchingVersion) {
+        return jsonResponse({ok: false, error: 'VERSION_NOT_FOUND'});
+      }
+
       familiesSheet
         .getRange(existingFamily._rowNumber, 4)
         .setValue(activeVersionId);
@@ -422,11 +482,57 @@ function doPost(e) {
       });
     }
 
+    if (action === 'deleteFamily') {
+      const familyId = String(body.familyId || '').trim();
+      if (!familyId) {
+        return jsonResponse({ok: false, error: 'MISSING_FAMILY_ID'});
+      }
+
+      const versions = readRowsAsObjects(versionsSheet, VERSION_HEADERS);
+      const versionRowsToDelete = versions
+        .filter((v) => String(v.family_id) === familyId)
+        .map((v) => v._rowNumber)
+        .sort((a, b) => b - a);
+      versionRowsToDelete.forEach((rowNum) => {
+        versionsSheet.deleteRow(rowNum);
+      });
+
+      const families = readRowsAsObjects(familiesSheet, FAMILY_HEADERS);
+      const familyRowsToDelete = families
+        .filter((f) => String(f.family_id) === familyId)
+        .map((f) => f._rowNumber)
+        .sort((a, b) => b - a);
+      if (familyRowsToDelete.length === 0 && versionRowsToDelete.length === 0) {
+        return jsonResponse({ok: false, error: 'FAMILY_NOT_FOUND'});
+      }
+      familyRowsToDelete.forEach((rowNum) => {
+        familiesSheet.deleteRow(rowNum);
+      });
+
+      return jsonResponse({
+        ok: true,
+        data: {
+          familyId: familyId,
+          deletedFamilies: familyRowsToDelete.length,
+          deletedVersions: versionRowsToDelete.length,
+          updatedAt: nowIso,
+        },
+      });
+    }
+
     return jsonResponse({ok: false, error: 'UNKNOWN_POST_ACTION'});
   } catch (err) {
-    return jsonResponse({ok: false, error: String(err && err.message ? err.message : err)});
+    return jsonResponse({
+      ok: false,
+      error: String(err && err.message ? err.message : err),
+    });
   } finally {
     if (lockAcquired) {
+      try {
+        SpreadsheetApp.flush();
+      } catch (flushErr) {
+        Logger.log('flush error: ' + flushErr);
+      }
       lock.releaseLock();
     }
   }

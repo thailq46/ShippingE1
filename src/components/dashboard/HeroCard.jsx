@@ -22,7 +22,9 @@ export function HeroCard({stats, onOpenDelivery, onQuickTruckUpload}) {
       : `Sẵn sàng ${stats.templateCount} mẫu biên bản giao hàng (${carrierListText}). Tải file TRUCK INFO để bắt đầu.`;
 
   const stripLabel =
-    stats.totalTrips > 0 ? 'Trạng thái xử lý gần nhất' : 'Bắt đầu phiên làm việc';
+    stats.totalTrips > 0
+      ? 'Trạng thái xử lý gần nhất'
+      : 'Bắt đầu phiên làm việc';
 
   const latest = stats.trips[0];
   const stripTitle = latest

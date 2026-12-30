@@ -1,10 +1,20 @@
-import {AlertCircle, CheckCircle2, Download, FileSpreadsheet} from 'lucide-react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  Download,
+  FileSpreadsheet,
+  Printer,
+  SlidersHorizontal,
+} from 'lucide-react';
 import {getTripMetricLabel, getTripMetricValue} from '../../utils/tripMetrics';
 
 export function ReconciliationBar({
   trip,
   isBlank,
   totalTrips,
+  onOpenPageSetup,
+  onPrintCurrent,
+  onPrintAll,
   onExportCurrent,
   onExportAll,
 }) {
@@ -30,6 +40,35 @@ export function ReconciliationBar({
       </div>
 
       <div className="export-actions">
+        <button
+          type="button"
+          className="btn btn-sm"
+          onClick={onOpenPageSetup}
+          title="Cài đặt trang in & căn lề (áp dụng cho cả Web & Excel)"
+        >
+          <SlidersHorizontal size={15} />
+          Căn lề
+        </button>
+        <button
+          type="button"
+          className="btn btn-sm"
+          onClick={onPrintCurrent}
+          title="In biên bản chuyến này (Ctrl+P)"
+        >
+          <Printer size={15} />
+          In chuyến này
+        </button>
+        {totalTrips > 1 && (
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={onPrintAll}
+            title="In tất cả các chuyến, mỗi chuyến 1 trang"
+          >
+            <Printer size={15} />
+            In tất cả ({totalTrips})
+          </button>
+        )}
         <button
           type="button"
           className="btn btn-sm btn-primary"

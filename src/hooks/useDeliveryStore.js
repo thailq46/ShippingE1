@@ -1,12 +1,12 @@
 import {useCallback, useMemo, useRef, useState} from 'react';
 import {INITIAL_TEMPLATES} from '../constants/carriers';
 import {
+  DEFAULT_PAGE_SETUP,
   DEFAULT_SHIPMENT_COLUMN_CONFIG,
   STORAGE_KEYS,
 } from '../constants/storageKeys';
-import {parseTruckInfoWorkbook} from '../services/truckInfoImporter';
 import {
-  parseShipmentWorkbook,
+  parseShipmentWorkbookAsync,
   validateColumnConfig,
 } from '../services/shipmentImporter';
 import {
@@ -14,6 +14,7 @@ import {
   buildShipmentIndex,
   computeModelTotalsForTrip,
 } from '../services/shipmentMatcher';
+import {parseTruckInfoWorkbook} from '../services/truckInfoImporter';
 import {createBlankTrip} from '../utils/blankTrip';
 import {dateFromInputValue, dateToInputValue} from '../utils/format';
 import {computeDashboardStats} from '../utils/tripMetrics';
@@ -32,12 +33,75 @@ function loadInitialColumnConfig() {
   return {...DEFAULT_SHIPMENT_COLUMN_CONFIG};
 }
 
+function loadInitialDefaultSignature() {
+  try {
+    const saved = window.localStorage.getItem(
+      STORAGE_KEYS.DEFAULT_WAREHOUSE_SIGNATURE,
+    );
+    if (!saved) return null;
+    const parsed = JSON.parse(saved);
+    if (
+      parsed &&
+      ((parsed.mode === 'draw' && parsed.dataUrl) ||
+        (parsed.mode === 'text' && String(parsed.text || '').trim()))
+    ) {
+      return parsed;
+    }
+  } catch {
+    // fall back to null
+  }
+  return null;
+}
+
+function normalizeMarginValue(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return 0;
+  return Math.max(0, Math.min(3, Math.round(n * 100) / 100));
+}
+
+export function normalizePageSetup(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  return {
+    orientation: src.orientation === 'landscape' ? 'landscape' : 'portrait',
+    fitToOnePage:
+      src.fitToOnePage === undefined ? true : Boolean(src.fitToOnePage),
+    top: normalizeMarginValue(src.top ?? DEFAULT_PAGE_SETUP.top),
+    bottom: normalizeMarginValue(src.bottom ?? DEFAULT_PAGE_SETUP.bottom),
+    left: normalizeMarginValue(src.left ?? DEFAULT_PAGE_SETUP.left),
+    right: normalizeMarginValue(src.right ?? DEFAULT_PAGE_SETUP.right),
+    header: normalizeMarginValue(src.header ?? DEFAULT_PAGE_SETUP.header),
+    footer: normalizeMarginValue(src.footer ?? DEFAULT_PAGE_SETUP.footer),
+    centerHorizontally:
+      src.centerHorizontally === undefined
+        ? DEFAULT_PAGE_SETUP.centerHorizontally
+        : Boolean(src.centerHorizontally),
+    centerVertically:
+      src.centerVertically === undefined
+        ? DEFAULT_PAGE_SETUP.centerVertically
+        : Boolean(src.centerVertically),
+  };
+}
+
+function loadInitialPageSetup() {
+  try {
+    const saved = window.localStorage.getItem(STORAGE_KEYS.PRINT_PAGE_SETUP);
+    if (saved) return normalizePageSetup(JSON.parse(saved));
+  } catch {
+    // fall back to defaults
+  }
+  return {...DEFAULT_PAGE_SETUP};
+}
+
 export function useDeliveryStore(showToast, templateManager) {
   const [templates, setTemplates] = useState(INITIAL_TEMPLATES);
   const [trips, setTrips] = useState([]);
   const [selectedTripId, setSelectedTripId] = useState(null);
   const [shipmentFiles, setShipmentFiles] = useState([]);
   const [columnConfig, setColumnConfig] = useState(loadInitialColumnConfig);
+  const [pageSetup, setPageSetup] = useState(loadInitialPageSetup);
+  const [defaultSignature, setDefaultSignature] = useState(
+    loadInitialDefaultSignature,
+  );
   const [forwarderFilter, setForwarderFilter] = useState('ALL');
   const [searchKeyword, setSearchKeyword] = useState('');
   const [truckStatus, setTruckStatus] = useState({
@@ -115,8 +179,15 @@ export function useDeliveryStore(showToast, templateManager) {
         trips,
         shipmentFiles,
         templateManager?.families || templates,
+        defaultSignature,
       ),
-    [trips, shipmentFiles, templateManager?.families, templates],
+    [
+      trips,
+      shipmentFiles,
+      templateManager?.families,
+      templates,
+      defaultSignature,
+    ],
   );
 
   const hasUnsavedDrafts = useMemo(
@@ -160,8 +231,7 @@ export function useDeliveryStore(showToast, templateManager) {
           return {
             ...trip,
             templateFamilyId: family?.familyId || trip.formType,
-            templateVersionId:
-              family?.activeVersionId || `${trip.formType}_v1`,
+            templateVersionId: family?.activeVersionId || `${trip.formType}_v1`,
           };
         });
 
@@ -181,9 +251,7 @@ export function useDeliveryStore(showToast, templateManager) {
               : ''),
           state: 'ready',
         });
-        showToast?.(
-          `Đã tạo ${result.trips.length} chuyến từ ${file.name}.`,
-        );
+        showToast?.(`Đã tạo ${result.trips.length} chuyến từ ${file.name}.`);
       } catch (error) {
         console.error('Không thể đọc file TRUCK INFO:', error);
         setTruckStatus({
@@ -204,22 +272,52 @@ export function useDeliveryStore(showToast, templateManager) {
   const parseAndApplyShipmentFiles = useCallback(
     async (entries, nextConfig) => {
       setIsImportingShipment(true);
-      const updated = entries.map((e) => ({
-        ...e,
-        status: 'Đang đọc...',
-        rows: 0,
-        items: [],
-      }));
-      setShipmentFiles([...updated]);
+      const targetIds = new Set(entries.map((e) => e.id));
+      const nextList = shipmentFilesRef.current.map((existing) =>
+        targetIds.has(existing.id)
+          ? {
+              ...existing,
+              state: 'loading',
+              status: 'Đang đọc...',
+              rows: 0,
+              items: [],
+            }
+          : existing,
+      );
+      entries.forEach((entry) => {
+        if (!nextList.some((e) => e.id === entry.id)) {
+          nextList.push({
+            ...entry,
+            state: 'loading',
+            status: 'Đang đọc...',
+            rows: 0,
+            items: [],
+          });
+        }
+      });
+      shipmentFilesRef.current = nextList;
+      setShipmentFiles([...nextList]);
 
-      for (let i = 0; i < updated.length; i += 1) {
-        const entry = updated[i];
+      const applyIndexLive = () => {
+        const shipmentIndex = buildShipmentIndex(shipmentFilesRef.current);
+        const {
+          trips: matchedTrips,
+          matchedInvoices,
+          totalInvoices,
+        } = applyShipmentIndexToTrips(tripsRef.current, shipmentIndex);
+        setTrips(matchedTrips);
+        return {matchedInvoices, totalInvoices};
+      };
+
+      let lastStats = {matchedInvoices: 0, totalInvoices: 0};
+      const tasks = entries.map(async (entry) => {
+        let updatedEntry;
         try {
           if (!entry.arrayBuffer) {
             throw new Error('Không có dữ liệu file trong bộ nhớ.');
           }
-          const result = await parseShipmentWorkbook(
-            entry.arrayBuffer.slice(0),
+          const result = await parseShipmentWorkbookAsync(
+            entry.arrayBuffer,
             nextConfig,
           );
           const notes = [];
@@ -227,8 +325,9 @@ export function useDeliveryStore(showToast, templateManager) {
             notes.push(`${result.missingDnRows} dòng thiếu DN`);
           if (result.missingDateRows > 0)
             notes.push(`${result.missingDateRows} dòng thiếu ngày`);
-          updated[i] = {
+          updatedEntry = {
             ...entry,
+            state: 'done',
             rows: result.matchedRows,
             items: result.items,
             status:
@@ -236,28 +335,40 @@ export function useDeliveryStore(showToast, templateManager) {
               (notes.length > 0 ? ` (${notes.join(', ')})` : ''),
           };
         } catch (error) {
-          updated[i] = {
+          updatedEntry = {
             ...entry,
+            state: 'error',
             rows: 0,
             items: [],
             status: `Lỗi: ${error instanceof Error ? error.message : 'Không đọc được file.'}`,
           };
         }
-        setShipmentFiles([...updated]);
-      }
 
-      const shipmentIndex = buildShipmentIndex(updated);
-      const {trips: matchedTrips, matchedInvoices, totalInvoices} =
-        applyShipmentIndexToTrips(tripsRef.current, shipmentIndex);
-      setTrips(matchedTrips);
-      setIsImportingShipment(false);
-
-      if (totalInvoices > 0) {
-        showToast?.(
-          `Đã cập nhật Shipment: ghép ${matchedInvoices}/${totalInvoices} dòng hóa đơn.`,
+        const current = shipmentFilesRef.current.map((item) =>
+          item.id === entry.id ? updatedEntry : item,
         );
-      } else {
-        showToast?.(`Đã đọc ${updated.length} file Shipment.`);
+        shipmentFilesRef.current = current;
+        setShipmentFiles([...current]);
+        lastStats = applyIndexLive();
+      });
+
+      await Promise.all(tasks);
+
+      const stillLoading = shipmentFilesRef.current.some(
+        (f) => f.state === 'loading',
+      );
+      setIsImportingShipment(stillLoading);
+
+      if (!stillLoading) {
+        if (lastStats.totalInvoices > 0) {
+          showToast?.(
+            `Đã cập nhật Shipment: ghép ${lastStats.matchedInvoices}/${lastStats.totalInvoices} dòng hóa đơn.`,
+          );
+        } else {
+          showToast?.(
+            `Đã đọc xong ${shipmentFilesRef.current.length} file Shipment.`,
+          );
+        }
       }
     },
     [showToast],
@@ -265,32 +376,41 @@ export function useDeliveryStore(showToast, templateManager) {
 
   const handleShipmentFilesUpload = useCallback(
     async (fileList) => {
-      if (!fileList || fileList.length === 0 || isImportingShipment) return;
+      if (!fileList || fileList.length === 0) return;
       const incoming = Array.from(fileList);
-      const entries = [];
-      for (const file of incoming) {
-        const ext = (file.name.split('.').pop() || 'XLSX').toUpperCase();
-        const arrayBuffer = await file.arrayBuffer();
-        entries.push({
-          id: `${file.name}-${Date.now()}-${Math.random()}`,
-          name: file.name,
-          ext,
-          arrayBuffer,
-          status: 'Đang đọc...',
-          rows: 0,
-          items: [],
-        });
-      }
-      const merged = [...shipmentFilesRef.current, ...entries];
-      await parseAndApplyShipmentFiles(merged, columnConfig);
+      const batchId = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      // Show file placeholders immediately so user sees loading feedback on the very first frame
+      const placeholders = incoming.map((file, idx) => ({
+        id: `${file.name}-${batchId}-${idx}`,
+        name: file.name,
+        ext: (file.name.split('.').pop() || 'XLSX').toUpperCase(),
+        arrayBuffer: null,
+        state: 'loading',
+        status: 'Đang đọc...',
+        rows: 0,
+        items: [],
+      }));
+      shipmentFilesRef.current = [...shipmentFilesRef.current, ...placeholders];
+      setShipmentFiles([...shipmentFilesRef.current]);
+      setIsImportingShipment(true);
+
+      const readyEntries = await Promise.all(
+        incoming.map(async (file, idx) => {
+          const arrayBuffer = await file.arrayBuffer();
+          return {...placeholders[idx], arrayBuffer};
+        }),
+      );
+      await parseAndApplyShipmentFiles(readyEntries, columnConfig);
     },
-    [columnConfig, isImportingShipment, parseAndApplyShipmentFiles],
+    [columnConfig, parseAndApplyShipmentFiles],
   );
 
   const saveShipmentColumnConfig = useCallback(
     async (rawConfig) => {
       if (isImportingShipment) {
-        showToast?.('Đang đọc file Shipment. Hãy lưu cấu hình sau khi hoàn tất.');
+        showToast?.(
+          'Đang đọc file Shipment. Hãy lưu cấu hình sau khi hoàn tất.',
+        );
         return false;
       }
       let nextConfig;
@@ -327,6 +447,30 @@ export function useDeliveryStore(showToast, templateManager) {
   const resetShipmentColumnConfig = useCallback(
     () => saveShipmentColumnConfig(DEFAULT_SHIPMENT_COLUMN_CONFIG),
     [saveShipmentColumnConfig],
+  );
+
+  const savePageSetup = useCallback(
+    (rawSetup) => {
+      const next = normalizePageSetup(rawSetup);
+      try {
+        window.localStorage.setItem(
+          STORAGE_KEYS.PRINT_PAGE_SETUP,
+          JSON.stringify(next),
+        );
+      } catch {
+        showToast?.('Không thể lưu cài đặt trang in vào trình duyệt.');
+        return false;
+      }
+      setPageSetup(next);
+      showToast?.('Đã lưu cài đặt trang in (áp dụng cho cả Web & Excel).');
+      return true;
+    },
+    [showToast],
+  );
+
+  const resetPageSetup = useCallback(
+    () => savePageSetup(DEFAULT_PAGE_SETUP),
+    [savePageSetup],
   );
 
   const updateTemplateStatus = useCallback(
@@ -416,6 +560,35 @@ export function useDeliveryStore(showToast, templateManager) {
     [showToast, tripDrafts],
   );
 
+  const updateTripField = useCallback((tripId, field, value) => {
+    if (!tripId || !field) return;
+    setTrips((prev) =>
+      prev.map((t) => (t.id === tripId ? {...t, [field]: value} : t)),
+    );
+    setTripDrafts((prev) => {
+      const existing = prev[tripId];
+      if (!existing) return prev;
+      return {
+        ...prev,
+        [tripId]: {
+          ...existing,
+          values: {...existing.values, [field]: value},
+        },
+      };
+    });
+  }, []);
+
+  const recordTripFieldHistory = useCallback((tripId, field, before, after) => {
+    if (!tripId || !field || before === after) return;
+    setEditHistory((h) => ({
+      ...h,
+      [tripId]: [
+        ...(h[tripId] || []),
+        {type: 'tripField', field, before, after},
+      ],
+    }));
+  }, []);
+
   const setTripTemplateVersion = useCallback(
     (tripId, versionId) => {
       if (!tripId || !versionId) return;
@@ -429,64 +602,155 @@ export function useDeliveryStore(showToast, templateManager) {
     [showToast],
   );
 
-  const saveWarehouseSignature = useCallback(
-    (tripId, dataUrl) => {
-      setTrips((prev) =>
-        prev.map((t) =>
-          t.id === tripId ? {...t, warehouseSignatureData: dataUrl} : t,
-        ),
+  const saveDefaultSignature = useCallback(
+    (signature, applyToLoadedTrips = true) => {
+      try {
+        if (signature) {
+          window.localStorage.setItem(
+            STORAGE_KEYS.DEFAULT_WAREHOUSE_SIGNATURE,
+            JSON.stringify(signature),
+          );
+        } else {
+          window.localStorage.removeItem(
+            STORAGE_KEYS.DEFAULT_WAREHOUSE_SIGNATURE,
+          );
+        }
+      } catch {
+        showToast?.('Không thể lưu chữ ký mặc định vào trình duyệt.');
+        return false;
+      }
+      setDefaultSignature(signature || null);
+      if (applyToLoadedTrips) {
+        setTrips((prev) =>
+          prev.map((t) => ({
+            ...t,
+            warehouseSignatureData: '',
+            warehouseSigner: '',
+            warehouseSignerStyle: '',
+            warehouseSignatureSourceText: '',
+            warehouseSignatureHidden: false,
+          })),
+        );
+      }
+      showToast?.(
+        signature
+          ? 'Đã cập nhật chữ ký mặc định cho các biên bản.'
+          : 'Đã xóa chữ ký mặc định.',
       );
-      showToast?.('Đã lưu chữ ký kho cho chuyến này.');
+      return true;
     },
     [showToast],
   );
 
-  const applyCellFormatting = useCallback((tripId, formatKeys, property, value) => {
-    if (!tripId || !formatKeys.length) return;
-    setTrips((prev) =>
-      prev.map((t) => {
-        if (t.id !== tripId) return t;
-        const formatting = {...(t.operationFormatting || {})};
-        const changes = [];
-        formatKeys.forEach((key) => {
-          const before = formatting[key] ? {...formatting[key]} : undefined;
-          const next = {...(formatting[key] || {})};
-          if (value === '' || value === undefined || value === null) {
-            delete next[property];
-          } else {
-            next[property] = value;
+  const saveWarehouseSignature = useCallback(
+    (tripId, signature, setAsDefault = false) => {
+      if (setAsDefault) {
+        saveDefaultSignature(signature, true);
+        return;
+      }
+      setTrips((prev) =>
+        prev.map((t) => {
+          if (t.id !== tripId) return t;
+          if (!signature) {
+            return {
+              ...t,
+              warehouseSignatureData: '',
+              warehouseSigner: '',
+              warehouseSignerStyle: '',
+              warehouseSignatureSourceText: '',
+              warehouseSignatureHidden: true,
+            };
           }
-          if (Object.keys(next).length > 0) formatting[key] = next;
-          else delete formatting[key];
-          changes.push({key, before, after: formatting[key] ? {...formatting[key]} : undefined});
-        });
-        setEditHistory((h) => ({
-          ...h,
-          [tripId]: [...(h[tripId] || []), {type: 'format', changes}],
-        }));
-        return {...t, operationFormatting: formatting};
-      }),
-    );
-  }, []);
+          if (signature.mode === 'text') {
+            return {
+              ...t,
+              warehouseSignatureData: '',
+              warehouseSigner: signature.text || '',
+              warehouseSignerStyle: signature.textStyle || 'plain',
+              warehouseSignatureSourceText: '',
+              warehouseSignatureHidden: false,
+            };
+          }
+          return {
+            ...t,
+            warehouseSignatureData: signature.dataUrl || '',
+            warehouseSigner: '',
+            warehouseSignerStyle: signature.textStyle || '',
+            warehouseSignatureSourceText: signature.sourceText || '',
+            warehouseSignatureHidden: false,
+          };
+        }),
+      );
+      showToast?.(
+        signature
+          ? 'Đã lưu chữ ký kho cho chuyến này.'
+          : 'Đã xóa chữ ký kho cho chuyến này.',
+      );
+    },
+    [saveDefaultSignature, showToast],
+  );
 
-  const updateCellContent = useCallback((tripId, formatKey, htmlContent, beforeContent) => {
-    if (!tripId || !formatKey) return;
-    setTrips((prev) =>
-      prev.map((t) => {
-        if (t.id !== tripId) return t;
-        const contents = {...(t.operationCellContents || {})};
-        contents[formatKey] = htmlContent;
-        setEditHistory((h) => ({
-          ...h,
-          [tripId]: [
-            ...(h[tripId] || []),
-            {type: 'content', key: formatKey, before: beforeContent, after: htmlContent},
-          ],
-        }));
-        return {...t, operationCellContents: contents};
-      }),
-    );
-  }, []);
+  const applyCellFormatting = useCallback(
+    (tripId, formatKeys, property, value) => {
+      if (!tripId || !formatKeys.length) return;
+      setTrips((prev) =>
+        prev.map((t) => {
+          if (t.id !== tripId) return t;
+          const formatting = {...(t.operationFormatting || {})};
+          const changes = [];
+          formatKeys.forEach((key) => {
+            const before = formatting[key] ? {...formatting[key]} : undefined;
+            const next = {...(formatting[key] || {})};
+            if (value === '' || value === undefined || value === null) {
+              delete next[property];
+            } else {
+              next[property] = value;
+            }
+            if (Object.keys(next).length > 0) formatting[key] = next;
+            else delete formatting[key];
+            changes.push({
+              key,
+              before,
+              after: formatting[key] ? {...formatting[key]} : undefined,
+            });
+          });
+          setEditHistory((h) => ({
+            ...h,
+            [tripId]: [...(h[tripId] || []), {type: 'format', changes}],
+          }));
+          return {...t, operationFormatting: formatting};
+        }),
+      );
+    },
+    [],
+  );
+
+  const updateCellContent = useCallback(
+    (tripId, formatKey, htmlContent, beforeContent) => {
+      if (!tripId || !formatKey) return;
+      setTrips((prev) =>
+        prev.map((t) => {
+          if (t.id !== tripId) return t;
+          const contents = {...(t.operationCellContents || {})};
+          contents[formatKey] = htmlContent;
+          setEditHistory((h) => ({
+            ...h,
+            [tripId]: [
+              ...(h[tripId] || []),
+              {
+                type: 'content',
+                key: formatKey,
+                before: beforeContent,
+                after: htmlContent,
+              },
+            ],
+          }));
+          return {...t, operationCellContents: contents};
+        }),
+      );
+    },
+    [],
+  );
 
   const undoLastOperationEdit = useCallback(
     (tripId) => {
@@ -514,6 +778,9 @@ export function useDeliveryStore(showToast, templateManager) {
             else contents[last.key] = last.before;
             return {...t, operationCellContents: contents};
           }
+          if (last.type === 'tripField') {
+            return {...t, [last.field]: last.before};
+          }
           return t;
         }),
       );
@@ -533,6 +800,8 @@ export function useDeliveryStore(showToast, templateManager) {
     previewTrip,
     shipmentFiles,
     columnConfig,
+    pageSetup,
+    defaultSignature,
     forwarderFilter,
     setForwarderFilter,
     searchKeyword,
@@ -548,11 +817,16 @@ export function useDeliveryStore(showToast, templateManager) {
     handleShipmentFilesUpload,
     saveShipmentColumnConfig,
     resetShipmentColumnConfig,
+    savePageSetup,
+    resetPageSetup,
     updateTemplateStatus,
     getTripDetailsValues,
     stageTripDetail,
     saveTripDetails,
+    updateTripField,
+    recordTripFieldHistory,
     setTripTemplateVersion,
+    saveDefaultSignature,
     saveWarehouseSignature,
     applyCellFormatting,
     updateCellContent,

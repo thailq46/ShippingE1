@@ -135,14 +135,14 @@ export const BLANK_TRIP_TEMPLATES = {
     signatureCarrier: 'Nippon Express',
     formType: 'nippon',
   },
-  DGF: {
+  'DGF': {
     forwarder: 'DGF',
     displayForwarder: 'DGF',
     templateFile: 'DGF',
     signatureCarrier: 'DGF',
     formType: 'dgf',
   },
-  DSV: {
+  'DSV': {
     forwarder: 'DSV',
     displayForwarder: 'DSV',
     templateFile: 'DSV',

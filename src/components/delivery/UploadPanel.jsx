@@ -1,4 +1,4 @@
-import {Upload} from 'lucide-react';
+import {AlertCircle, CheckCircle2, Loader2, Upload} from 'lucide-react';
 import {useState} from 'react';
 import {formatQuantity} from '../../utils/format';
 
@@ -7,6 +7,7 @@ export function UploadPanel({
   shipmentInputRef,
   truckStatus,
   isImportingTruck,
+  isImportingShipment,
   shipmentFiles,
   modelTotals,
   tripsCount,
@@ -21,11 +22,17 @@ export function UploadPanel({
     0,
   );
   const pendingCount = shipmentFiles.filter(
-    (f) => f.status === 'Đang đọc...',
+    (f) => f.state === 'loading' || f.status === 'Đang đọc...',
   ).length;
-  const failedCount = shipmentFiles.filter((f) =>
-    f.status.startsWith('Lỗi:'),
+  const failedCount = shipmentFiles.filter(
+    (f) => f.state === 'error' || f.status.startsWith('Lỗi:'),
   ).length;
+  const doneCount = shipmentFiles.length - pendingCount;
+  const progressPct =
+    shipmentFiles.length > 0
+      ? Math.round((doneCount / shipmentFiles.length) * 100)
+      : 0;
+  const isBusyShipment = Boolean(isImportingShipment || pendingCount > 0);
 
   const summaryParts = [`${shipmentFiles.length} file`];
   if (totalRows > 0)
@@ -114,13 +121,20 @@ export function UploadPanel({
             <span className="step-pill">2</span>
             Dữ liệu SHIPMENT
           </div>
-          <span style={{fontSize: 12, color: 'var(--text-muted)'}}>
+          <span className="upload-header-summary">
+            {isBusyShipment && (
+              <Loader2
+                size={13}
+                className="upload-spin-icon"
+                aria-hidden="true"
+              />
+            )}
             {summaryParts.join(' • ')}
           </span>
         </div>
 
         <div
-          className={`dropzone${shipmentDrag ? ' dragover' : ''}`}
+          className={`dropzone${shipmentDrag ? ' dragover' : ''}${isBusyShipment ? ' is-loading' : ''}`}
           onClick={() => shipmentInputRef.current?.click()}
           onDragOver={(e) => {
             e.preventDefault();
@@ -145,33 +159,83 @@ export function UploadPanel({
             }}
           />
           <div className="dropzone-icon" aria-hidden="true">
-            <Upload size={24} />
+            {isBusyShipment ? (
+              <Loader2 size={24} className="upload-spin-icon" />
+            ) : (
+              <Upload size={24} />
+            )}
           </div>
-          <p>Kéo thả nhiều file Shipment vào đây</p>
+          <p>
+            {isBusyShipment
+              ? `Đang đọc ${pendingCount || 1} file Shipment ở chế độ nền...`
+              : 'Kéo thả nhiều file Shipment vào đây'}
+          </p>
           <span>
-            Ghép theo Ship Date và ngày Shipment; lấy GPN, cộng SHIPPING QTY
+            {isBusyShipment
+              ? 'Bạn vẫn có thể bấm chọn chuyến và thao tác bình thường trong khi chờ'
+              : 'Ghép theo Ship Date và ngày Shipment; lấy GPN, cộng SHIPPING QTY'}
           </span>
         </div>
+
+        {isBusyShipment && (
+          <div
+            className="upload-progress-track"
+            role="progressbar"
+            aria-label="Tiến độ đọc file Shipment"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={progressPct}
+          >
+            <div
+              className="upload-progress-fill"
+              style={{width: `${Math.max(12, progressPct)}%`}}
+            />
+          </div>
+        )}
 
         <div className="file-list">
           {shipmentFiles.length === 0 ? (
             <div className="file-empty">Chưa có file Shipment.</div>
           ) : (
-            shipmentFiles.map((f) => (
-              <div className="file-item" key={f.id}>
-                <div className="file-item-left">
-                  <span className="file-ext">{f.ext}</span>
-                  <span className="file-name" title={f.name}>
-                    {f.name}
+            shipmentFiles.map((f) => {
+              const isLoading =
+                f.state === 'loading' || f.status === 'Đang đọc...';
+              const isError =
+                f.state === 'error' || f.status.startsWith('Lỗi:');
+              return (
+                <div
+                  className={`file-item${isLoading ? ' is-loading' : ''}${isError ? ' is-error' : ''}`}
+                  key={f.id}
+                >
+                  <div className="file-item-left">
+                    <span className="file-ext">{f.ext}</span>
+                    <span className="file-name" title={f.name}>
+                      {f.name}
+                    </span>
+                  </div>
+                  <span
+                    className={`file-meta${isError ? ' file-meta-error' : ''}${isLoading ? ' file-meta-loading' : ''}`}
+                  >
+                    {isLoading ? (
+                      <Loader2
+                        size={13}
+                        className="upload-spin-icon"
+                        aria-hidden="true"
+                      />
+                    ) : isError ? (
+                      <AlertCircle size={13} aria-hidden="true" />
+                    ) : (
+                      <CheckCircle2
+                        size={13}
+                        className="file-done-icon"
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span>{f.status}</span>
                   </span>
                 </div>
-                <span
-                  className={`file-meta${f.status.startsWith('Lỗi:') ? ' file-meta-error' : ''}`}
-                >
-                  {f.status}
-                </span>
-              </div>
-            ))
+              );
+            })
           )}
         </div>
 

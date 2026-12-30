@@ -1,6 +1,6 @@
 import {Truck} from 'lucide-react';
-import {getTripMetricLabel, getTripMetricValue} from '../../utils/tripMetrics';
 import {createBlankTrip} from '../../utils/blankTrip';
+import {getTripMetricLabel, getTripMetricValue} from '../../utils/tripMetrics';
 
 export function TripCardsGrid({
   trips,

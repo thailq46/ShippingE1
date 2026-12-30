@@ -102,7 +102,8 @@ export function buildDefaultSeedData() {
     const carrierMeta = CARRIER_META.find(
       (c) => c.key.toLowerCase() === meta.forwarder.toLowerCase(),
     );
-    const displayName = carrierMeta?.pillLabel || meta.displayForwarder || meta.forwarder;
+    const displayName =
+      carrierMeta?.pillLabel || meta.displayForwarder || meta.forwarder;
     const activeVersionId = `${familyId}_v1`;
     const warehouseLabel = layout.warehouseLabel || 'Warehouse';
     const hasWeightColumn = (layout.quantityCells || []).some(
@@ -251,9 +252,7 @@ export function normalizeSchemaForRender(schema, fallbackFormType = 'nippon') {
     metricLabel: schema.metricLabel || schema.unitLabel || 'Pallet',
     remarkPosition: schema.remarkPosition || 'after-grid',
     remarkText: schema.remarkText ?? DEFAULT_REMARK_TEXT,
-    damageNote: schema.damageNote
-      ? newlineToHtmlBreaks(schema.damageNote)
-      : '',
+    damageNote: schema.damageNote ? newlineToHtmlBreaks(schema.damageNote) : '',
     warehouseLabel: schema.warehouseLabel || 'Warehouse',
     signatureRoles:
       Array.isArray(schema.signatureRoles) && schema.signatureRoles.length >= 4

@@ -1,23 +1,56 @@
 import {
+  ChevronDown,
+  Columns3,
   FileText,
   FolderOpen,
   LayoutGrid,
+  PackageCheck,
+  PenLine,
   Settings,
-  Sun,
+  SlidersHorizontal,
   X,
 } from 'lucide-react';
+import {useState} from 'react';
+
+const CONFIG_MENU_KEY = 'deliveryHub.sidebarConfigOpen';
+
+function loadConfigOpen() {
+  try {
+    const saved = window.localStorage.getItem(CONFIG_MENU_KEY);
+    if (saved === '0') return false;
+  } catch {
+    // ignore storage errors
+  }
+  return true;
+}
 
 export function Sidebar({
   activeView,
   onNavigate,
   tripCount,
+  packingPalletCount = 0,
   templateCount,
+  hasDefaultSignature,
   isMobileOpen,
   onCloseMobile,
   onOpenTemplates,
   onOpenConfig,
-  onToggleTheme,
+  onOpenPageSetup,
+  onOpenDefaultSignature,
 }) {
+  const [configOpen, setConfigOpen] = useState(loadConfigOpen);
+
+  const toggleConfigMenu = () => {
+    setConfigOpen((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(CONFIG_MENU_KEY, next ? '1' : '0');
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
   return (
     <>
       <div
@@ -87,54 +120,114 @@ export function Sidebar({
               </span>
               {tripCount > 0 && <span className="nav-badge">{tripCount}</span>}
             </button>
+
+            <button
+              type="button"
+              className={`nav-item${activeView === 'orderPacking' ? ' active' : ''}`}
+              data-tooltip="Order Packing & Chia Pallet"
+              aria-current={activeView === 'orderPacking' ? 'page' : undefined}
+              onClick={() => onNavigate('orderPacking')}
+            >
+              <span className="nav-icon" aria-hidden="true">
+                <PackageCheck size={18} />
+              </span>
+              <span className="nav-label">Order Packing</span>
+              {packingPalletCount > 0 && (
+                <span className="nav-badge">{packingPalletCount}</span>
+              )}
+            </button>
           </div>
 
           <div className="sidebar-group">
-            <div className="sidebar-group-label">Cấu hình</div>
             <button
               type="button"
-              className="nav-item"
-              data-tooltip={`Kho Template (${templateCount} mẫu)`}
-              onClick={() => {
-                onCloseMobile();
-                onOpenTemplates();
-              }}
-            >
-              <span className="nav-icon" aria-hidden="true">
-                <FolderOpen size={18} />
-              </span>
-              <span className="nav-label">Kho Template</span>
-              <span className="nav-badge">{templateCount}</span>
-            </button>
-
-            <button
-              type="button"
-              className="nav-item"
-              data-tooltip="Cấu hình cột Shipment"
-              onClick={() => {
-                onCloseMobile();
-                onOpenConfig();
-              }}
+              className={`nav-item nav-parent${configOpen ? ' is-open' : ''}`}
+              data-tooltip="Cấu hình"
+              aria-expanded={configOpen}
+              onClick={toggleConfigMenu}
             >
               <span className="nav-icon" aria-hidden="true">
                 <Settings size={18} />
               </span>
-              <span className="nav-label">Cấu hình cột Shipment</span>
+              <span className="nav-label">Cấu hình</span>
+              <ChevronDown
+                size={16}
+                className="nav-chevron"
+                aria-hidden="true"
+              />
             </button>
-          </div>
 
-          <div className="sidebar-group sidebar-group-bottom">
-            <button
-              type="button"
-              className="nav-item"
-              data-tooltip="Chuyển giao diện sáng / tối"
-              onClick={onToggleTheme}
+            <div
+              className={`sidebar-submenu${configOpen ? ' is-open' : ''}`}
+              role="group"
+              aria-label="Các mục cấu hình"
             >
-              <span className="nav-icon" aria-hidden="true">
-                <Sun size={18} />
-              </span>
-              <span className="nav-label">Sáng / Tối</span>
-            </button>
+              <div className="sidebar-submenu-inner">
+                <button
+                  type="button"
+                  className="nav-item nav-child"
+                  data-tooltip={`Kho Template (${templateCount} mẫu)`}
+                  onClick={() => {
+                    onCloseMobile();
+                    onOpenTemplates();
+                  }}
+                >
+                  <span className="nav-icon" aria-hidden="true">
+                    <FolderOpen size={17} />
+                  </span>
+                  <span className="nav-label">Kho Template</span>
+                  <span className="nav-badge">{templateCount}</span>
+                </button>
+
+                <button
+                  type="button"
+                  className="nav-item nav-child"
+                  data-tooltip="Cấu hình cột Shipment"
+                  onClick={() => {
+                    onCloseMobile();
+                    onOpenConfig();
+                  }}
+                >
+                  <span className="nav-icon" aria-hidden="true">
+                    <Columns3 size={17} />
+                  </span>
+                  <span className="nav-label">Cấu hình cột Shipment</span>
+                </button>
+
+                <button
+                  type="button"
+                  className="nav-item nav-child"
+                  data-tooltip="Cài đặt trang in & căn lề (Web + Excel)"
+                  onClick={() => {
+                    onCloseMobile();
+                    onOpenPageSetup?.();
+                  }}
+                >
+                  <span className="nav-icon" aria-hidden="true">
+                    <SlidersHorizontal size={17} />
+                  </span>
+                  <span className="nav-label">Cài đặt trang in</span>
+                </button>
+
+                <button
+                  type="button"
+                  className="nav-item nav-child"
+                  data-tooltip="Cập nhật chữ ký mặc định cho mọi biên bản"
+                  onClick={() => {
+                    onCloseMobile();
+                    onOpenDefaultSignature?.();
+                  }}
+                >
+                  <span className="nav-icon" aria-hidden="true">
+                    <PenLine size={17} />
+                  </span>
+                  <span className="nav-label">Chữ ký mặc định</span>
+                  {hasDefaultSignature && (
+                    <span className="nav-badge">Đã cài</span>
+                  )}
+                </button>
+              </div>
+            </div>
           </div>
         </nav>
 

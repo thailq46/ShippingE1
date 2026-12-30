@@ -57,21 +57,44 @@
 }
 
 .dn-inline-input {
+  box-sizing: border-box;
   max-width: 100%;
   min-width: 0;
+  height: 30px;
   border: 0;
-  border-radius: 2px;
-  padding: 0;
+  border-radius: 7px;
+  padding: 4px 8px;
   background: transparent;
   color: inherit;
   font: inherit;
-  line-height: inherit;
+  line-height: 1.4;
   text-align: inherit;
+  text-decoration: inherit;
+  outline: none;
+  box-shadow: 0 0 0 0 rgba(108, 95, 230, 0);
+  transform: translateY(0) scale(1);
+  transition:
+    background-color 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 260ms cubic-bezier(0.34, 1.45, 0.64, 1);
+  will-change: transform, box-shadow;
+}
+
+.dn-inline-input:hover:not(:focus) {
+  background: rgba(108, 95, 230, 0.05);
+  box-shadow: inset 0 0 0 1px rgba(108, 95, 230, 0.14);
 }
 
 .dn-inline-input:focus {
-  outline: 1px solid #93c5fd;
-  background: #eff6ff;
+  outline: none;
+  position: relative;
+  z-index: 2;
+  background: #ffffff;
+  transform: translateY(-0.5px) scale(1.012);
+  box-shadow:
+    0 0 0 1px rgba(108, 95, 230, 0.55),
+    0 0 0 4px rgba(108, 95, 230, 0.12),
+    0 6px 16px -4px rgba(108, 95, 230, 0.18);
 }
 
 .dn-inline-input[type='date'] {
@@ -103,22 +126,34 @@
 }
 
 .dn-operation-block td {
-  height: 32px;
+  height: 38px;
+  padding: 3px 6px;
   cursor: cell;
+  box-shadow: inset 0 0 0 0 rgba(108, 95, 230, 0);
   transition:
-    background-color 140ms ease,
-    outline-color 140ms ease;
+    background-color 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.dn-operation-block td:has(> .dn-inline-input) {
+  padding: 3px 4px;
+}
+
+.dn-operation-block
+  td:hover:not(.dn-operation-cell-selected):not([contenteditable='true']) {
+  background-color: rgba(108, 95, 230, 0.04);
 }
 
 .dn-inline-edit-cell {
   cursor: cell;
+  box-shadow: inset 0 0 0 0 rgba(108, 95, 230, 0);
   transition:
-    background-color 140ms ease,
-    outline-color 140ms ease;
+    background-color 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 260ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .dn-inline-edit-cell:hover:not([contenteditable='true']) {
-  background-color: rgba(108, 95, 230, 0.08);
+  background-color: rgba(108, 95, 230, 0.055);
 }
 
 .dn-operation-merged-label {
@@ -126,15 +161,26 @@
 }
 
 .dn-operation-cell-selected {
-  outline: 2px solid #16a34a;
-  outline-offset: -2px;
-  background-color: #e8f1ff;
+  outline: none;
+  background-color: rgba(108, 95, 230, 0.065);
+  box-shadow: inset 0 0 0 1.5px rgba(108, 95, 230, 0.55);
+}
+
+.dn-operation-cell-selected:has(> .dn-inline-input:focus) {
+  background-color: transparent;
+  box-shadow: none;
 }
 
 .dn-operation-block td[contenteditable='true'],
 .dn-inline-edit-cell[contenteditable='true'] {
-  outline: 1px solid #3b82f6;
-  outline-offset: -2px;
+  outline: none;
+  position: relative;
+  z-index: 2;
+  background-color: #ffffff;
+  box-shadow:
+    inset 0 0 0 1px rgba(108, 95, 230, 0.55),
+    0 0 0 3px rgba(108, 95, 230, 0.12),
+    0 6px 16px -4px rgba(108, 95, 230, 0.16);
   cursor: text;
 }
 
@@ -257,7 +303,7 @@
 }
 
 .dn-signature-space td {
-  height: 78px;
+  height: 118px;
   vertical-align: bottom;
   text-align: left;
 }
@@ -273,9 +319,22 @@
 .dn-signature-image {
   display: block;
   width: 100%;
-  max-height: 72px;
+  max-height: 106px;
   object-fit: contain;
   object-position: left bottom;
+}
+
+.dn-signature-text {
+  display: inline-block;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: pre-wrap;
+  color: #111827;
+}
+
+.dn-signature-text.is-italic {
+  font-style: italic;
 }
 
 .dn-signature-date td {
@@ -291,9 +350,121 @@
 }
 
 .dn-attachment-options td {
-  height: 100px;
+  height: 136px;
   vertical-align: top;
   text-align: center;
   font-size: 11px;
 }
 
+/* ================= PRINT SUPPORT ================= */
+.print-only-container {
+  display: none;
+}
+
+.print-only-container .doc-scroll-box {
+  overflow: visible !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  border: none !important;
+  background: transparent !important;
+  max-height: none !important;
+}
+
+/* Use the exact same table styles as live preview & Excel export */
+.print-only-container .delivery-note-paper {
+  box-sizing: border-box !important;
+  width: 1000px;
+  min-width: 0 !important;
+  margin: 0 auto !important;
+  border: 2px solid #000000 !important;
+  box-shadow: none !important;
+  background: #ffffff !important;
+  color: #000000 !important;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+.print-only-container .dn-operation-cell-selected {
+  outline: none !important;
+  box-shadow: none !important;
+  background-color: transparent !important;
+}
+
+.print-only-container .dn-inline-input {
+  height: auto !important;
+  padding: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  transform: none !important;
+  outline: none !important;
+  background: transparent !important;
+  border: 0 !important;
+}
+
+/* Off-screen measurement stage before calling window.print() */
+body.is-measuring-print .print-only-container {
+  display: block !important;
+  position: fixed !important;
+  left: -99999px !important;
+  top: 0 !important;
+  width: 1000px !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+
+@page {
+  size: A4 portrait;
+  margin: 0;
+}
+
+@media print {
+  html,
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  body.is-printing-delivery > *:not(.print-only-container) {
+    display: none !important;
+  }
+
+  body.is-printing-delivery .print-only-container {
+    display: block !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .print-page {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
+    width: 100%;
+    break-inside: avoid;
+    page-break-inside: avoid;
+    break-after: page;
+    page-break-after: always;
+  }
+
+  .print-page:last-child {
+    break-after: auto;
+    page-break-after: auto;
+  }
+
+  .print-only-container .delivery-note-paper {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .print-only-container .dn-table tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}

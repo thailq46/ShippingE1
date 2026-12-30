@@ -82,10 +82,12 @@ export function TripDetailsEditor({
       </div>
 
       <div className="trip-editor-footer">
-        <span aria-live="polite">
-          {hasDirty ? 'Có thay đổi chưa lưu' : ''}
-        </span>
-        <button type="button" className="btn btn-sm btn-primary" onClick={onSave}>
+        <span aria-live="polite">{hasDirty ? 'Có thay đổi chưa lưu' : ''}</span>
+        <button
+          type="button"
+          className="btn btn-sm btn-primary"
+          onClick={onSave}
+        >
           Lưu thông tin
         </button>
       </div>

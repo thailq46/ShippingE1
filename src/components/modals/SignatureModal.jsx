@@ -1,45 +1,131 @@
-import {useEffect, useRef} from 'react';
+import {PenTool, Type} from 'lucide-react';
+import {useEffect, useRef, useState} from 'react';
 import {Modal} from '../common/Modal';
+
+const SCRIPT_FONT_FAMILY =
+  '"Palatino Linotype", "Book Antiqua", "Times New Roman", serif';
+
+function renderScriptSignatureDataUrl(text) {
+  const lines = String(text || '')
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map((line) => line.trimEnd());
+  while (lines.length > 0 && !lines[0].trim()) lines.shift();
+  while (lines.length > 0 && !lines[lines.length - 1].trim()) lines.pop();
+  if (lines.length === 0) return '';
+
+  const width = 560;
+  const height = 180;
+  const dpr = Math.min(window.devicePixelRatio || 2, 2);
+  const canvas = document.createElement('canvas');
+  canvas.width = width * dpr;
+  canvas.height = height * dpr;
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+
+  const lineHeightFactor = 1.22;
+  const maxWidth = width - 40;
+  const maxHeight = height - 24;
+  let fontSize = lines.length === 1 ? 62 : 48;
+  ctx.fillStyle = '#111827';
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+
+  while (fontSize > 18) {
+    ctx.font = `italic 600 ${fontSize}px ${SCRIPT_FONT_FAMILY}`;
+    const widest = Math.max(
+      ...lines.map((line) => ctx.measureText(line || ' ').width),
+    );
+    const totalHeight = lines.length * fontSize * lineHeightFactor;
+    if (widest <= maxWidth && totalHeight <= maxHeight) break;
+    fontSize -= 2;
+  }
+
+  const lineStep = fontSize * lineHeightFactor;
+  const startY = height / 2 - ((lines.length - 1) * lineStep) / 2;
+  lines.forEach((line, idx) => {
+    ctx.fillText(line, 20, startY + idx * lineStep);
+  });
+  return canvas.toDataURL('image/png');
+}
 
 export function SignatureModal({
   open,
+  mode = 'trip',
   initialSignature,
+  hasDefaultSignature = false,
   onClose,
   onSave,
+  onClearSaved,
   onError,
 }) {
+  const isDefaultMode = mode === 'default';
   const canvasRef = useRef(null);
   const drawingRef = useRef(false);
   const hasInkRef = useRef(false);
+  const [tab, setTab] = useState('draw');
+  const [typedText, setTypedText] = useState('');
+  const [textStyle, setTextStyle] = useState('script');
+  const [applyAsDefault, setApplyAsDefault] = useState(isDefaultMode);
 
   useEffect(() => {
     if (!open) return;
-    hasInkRef.current = Boolean(initialSignature);
+    if (initialSignature?.mode === 'text') {
+      setTab('text');
+      setTypedText(initialSignature.text || '');
+      setTextStyle(initialSignature.textStyle || 'plain');
+    } else if (
+      initialSignature?.mode === 'draw' &&
+      initialSignature.textStyle === 'script' &&
+      initialSignature.sourceText
+    ) {
+      setTab('text');
+      setTypedText(initialSignature.sourceText);
+      setTextStyle('script');
+    } else {
+      setTab('draw');
+      setTypedText('');
+      setTextStyle('script');
+    }
+    setApplyAsDefault(isDefaultMode);
+  }, [open, initialSignature, isDefaultMode]);
+
+  useEffect(() => {
+    if (!open || tab !== 'draw') return;
+    const drawInitial =
+      initialSignature?.mode === 'draw' &&
+      initialSignature.textStyle !== 'script'
+        ? initialSignature.dataUrl
+        : '';
+    hasInkRef.current = Boolean(drawInitial);
     const frame = requestAnimationFrame(() => {
       const canvas = canvasRef.current;
       if (!canvas) return;
-      const bounds = canvas.getBoundingClientRect();
+      const width = canvas.clientWidth || canvas.getBoundingClientRect().width;
+      const height =
+        canvas.clientHeight || canvas.getBoundingClientRect().height;
       const dpr = window.devicePixelRatio || 1;
-      canvas.width = Math.round(bounds.width * dpr);
-      canvas.height = Math.round(bounds.height * dpr);
+      canvas.width = Math.round(width * dpr);
+      canvas.height = Math.round(height * dpr);
       const ctx = canvas.getContext('2d');
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, bounds.width, bounds.height);
+      ctx.clearRect(0, 0, width, height);
       ctx.strokeStyle = '#111827';
       ctx.lineWidth = 2.4;
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
 
-      if (initialSignature) {
+      if (drawInitial) {
         const img = new Image();
         img.onload = () => {
-          ctx.drawImage(img, 0, 0, bounds.width, bounds.height);
+          ctx.drawImage(img, 0, 0, width, height);
         };
-        img.src = initialSignature;
+        img.src = drawInitial;
       }
     });
     return () => cancelAnimationFrame(frame);
-  }, [open, initialSignature]);
+  }, [open, tab, initialSignature]);
 
   const getPos = (e) => {
     const bounds = canvasRef.current.getBoundingClientRect();
@@ -80,6 +166,10 @@ export function SignatureModal({
   };
 
   const handleClear = () => {
+    if (tab === 'text') {
+      setTypedText('');
+      return;
+    }
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
@@ -87,47 +177,197 @@ export function SignatureModal({
     hasInkRef.current = false;
   };
 
+  const handleRemoveSaved = () => {
+    onClearSaved?.(isDefaultMode ? applyAsDefault : false);
+    onClose();
+  };
+
   const handleSave = () => {
+    if (tab === 'text') {
+      const cleaned = typedText.trim();
+      if (!cleaned) {
+        onError?.('Vui lòng nhập tên hoặc chữ ký trước khi lưu.');
+        return;
+      }
+      if (textStyle === 'script') {
+        const dataUrl = renderScriptSignatureDataUrl(cleaned);
+        onSave(
+          {mode: 'draw', dataUrl, sourceText: cleaned, textStyle: 'script'},
+          applyAsDefault,
+        );
+      } else {
+        onSave({mode: 'text', text: cleaned, textStyle}, applyAsDefault);
+      }
+      onClose();
+      return;
+    }
+
     if (!hasInkRef.current) {
       onError?.('Vui lòng ký trước khi lưu.');
       return;
     }
-    onSave(canvasRef.current.toDataURL('image/png'));
+    onSave(
+      {mode: 'draw', dataUrl: canvasRef.current.toDataURL('image/png')},
+      applyAsDefault,
+    );
     onClose();
   };
+
+  const canClearSaved = isDefaultMode
+    ? hasDefaultSignature
+    : Boolean(initialSignature);
 
   return (
     <Modal
       id="signatureModal"
       open={open}
-      title="Ký xác nhận của kho"
+      title={isDefaultMode ? 'Cập nhật chữ ký mặc định' : 'Ký xác nhận của kho'}
       boxClassName="signature-modal"
       onClose={onClose}
       footer={
         <>
           <button type="button" className="btn" onClick={handleClear}>
-            Xóa chữ ký
+            {tab === 'text' ? 'Xóa nội dung' : 'Xóa chữ ký'}
           </button>
+          {canClearSaved && (
+            <button type="button" className="btn" onClick={handleRemoveSaved}>
+              {isDefaultMode ? 'Gỡ mặc định' : 'Bỏ chữ ký ô này'}
+            </button>
+          )}
           <button type="button" className="btn" onClick={onClose}>
             Hủy
           </button>
-          <button type="button" className="btn btn-primary" onClick={handleSave}>
-            Lưu chữ ký
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={handleSave}
+          >
+            {isDefaultMode ? 'Lưu làm mặc định' : 'Lưu chữ ký'}
           </button>
         </>
       }
     >
-      <p>Dùng chuột hoặc màn hình cảm ứng để ký vào khung bên dưới.</p>
-      <canvas
-        ref={canvasRef}
-        className="signature-canvas"
-        aria-label="Khung ký tên"
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        onPointerCancel={handlePointerUp}
-        onPointerLeave={handlePointerUp}
-      />
+      <div
+        className="signature-tabs"
+        role="tablist"
+        aria-label="Cách ký xác nhận"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'draw'}
+          className={`signature-tab${tab === 'draw' ? ' is-active' : ''}`}
+          onClick={() => setTab('draw')}
+        >
+          <PenTool size={15} aria-hidden="true" />
+          <span>Vẽ chữ ký</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'text'}
+          className={`signature-tab${tab === 'text' ? ' is-active' : ''}`}
+          onClick={() => setTab('text')}
+        >
+          <Type size={15} aria-hidden="true" />
+          <span>Nhập tay</span>
+        </button>
+      </div>
+
+      {tab === 'draw' ? (
+        <>
+          <p className="signature-hint">
+            Dùng chuột hoặc màn hình cảm ứng để ký vào khung bên dưới.
+          </p>
+          <canvas
+            ref={canvasRef}
+            className="signature-canvas"
+            aria-label="Khung ký tên"
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerUp}
+            onPointerCancel={handlePointerUp}
+            onPointerLeave={handlePointerUp}
+          />
+        </>
+      ) : (
+        <div className="signature-text-panel">
+          <p className="signature-hint">
+            Nhập họ tên hoặc nhiều dòng thông tin xác nhận kho (Enter để xuống
+            dòng, Ctrl+Enter để lưu).
+          </p>
+          <textarea
+            rows={3}
+            className="signature-text-input"
+            placeholder={'Ví dụ:\nLê Quang Thái\nG-E1 Shipping WH'}
+            value={typedText}
+            onChange={(e) => setTypedText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                e.preventDefault();
+                handleSave();
+              }
+            }}
+            autoFocus
+          />
+
+          <div
+            className="signature-style-options"
+            role="radiogroup"
+            aria-label="Kiểu chữ ký"
+          >
+            <button
+              type="button"
+              className={`signature-style-pill${textStyle === 'script' ? ' is-active' : ''}`}
+              onClick={() => setTextStyle('script')}
+            >
+              Nét ký viết tay (ảnh)
+            </button>
+            <button
+              type="button"
+              className={`signature-style-pill${textStyle === 'italic' ? ' is-active' : ''}`}
+              onClick={() => setTextStyle('italic')}
+            >
+              Chữ nghiêng (văn bản)
+            </button>
+            <button
+              type="button"
+              className={`signature-style-pill${textStyle === 'plain' ? ' is-active' : ''}`}
+              onClick={() => setTextStyle('plain')}
+            >
+              Chữ thường (văn bản)
+            </button>
+          </div>
+
+          <div className="signature-text-preview" aria-label="Xem trước chữ ký">
+            <span className="signature-preview-caption">
+              Xem trước trên biên bản
+            </span>
+            {typedText.trim() ? (
+              <span className={`signature-preview-value is-${textStyle}`}>
+                {typedText}
+              </span>
+            ) : (
+              <span className="signature-preview-placeholder">
+                Nội dung chữ ký sẽ hiển thị tại đây
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+
+      <label className="signature-default-check">
+        <input
+          type="checkbox"
+          checked={applyAsDefault}
+          onChange={(e) => setApplyAsDefault(e.target.checked)}
+        />
+        <span>
+          {isDefaultMode
+            ? 'Áp dụng ngay cho tất cả biên bản đang mở (và mọi biên bản tải sau)'
+            : 'Đặt làm chữ ký mặc định cho tất cả biên bản'}
+        </span>
+      </label>
     </Modal>
   );
 }

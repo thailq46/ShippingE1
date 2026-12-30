@@ -2,22 +2,28 @@ import {useRef, useState} from 'react';
 import {Toast} from './components/common/Toast';
 import {Header} from './components/layout/Header';
 import {Sidebar} from './components/layout/Sidebar';
+import {PageSetupModal} from './components/modals/PageSetupModal';
 import {ShipmentConfigModal} from './components/modals/ShipmentConfigModal';
 import {SignatureModal} from './components/modals/SignatureModal';
 import {TemplateModal} from './components/modals/TemplateModal';
 import {useDeliveryStore} from './hooks/useDeliveryStore';
+import {useOrderPackingStore} from './hooks/useOrderPackingStore';
 import {useSidebar} from './hooks/useSidebar';
 import {useTemplateManager} from './hooks/useTemplateManager';
 import {useTheme} from './hooks/useTheme';
 import {useToast} from './hooks/useToast';
 import {DashboardPage} from './pages/DashboardPage';
 import {DeliveryPage} from './pages/DeliveryPage';
+import {OrderPackingPage} from './pages/OrderPackingPage';
 
 export default function App() {
   const [activeView, setActiveView] = useState('dashboard');
   const [templateModalOpen, setTemplateModalOpen] = useState(false);
   const [configModalOpen, setConfigModalOpen] = useState(false);
+  const [pageSetupModalOpen, setPageSetupModalOpen] = useState(false);
   const [signatureTripId, setSignatureTripId] = useState(null);
+  const [defaultSignatureModalOpen, setDefaultSignatureModalOpen] =
+    useState(false);
 
   const truckInputRef = useRef(null);
   const shipmentInputRef = useRef(null);
@@ -27,9 +33,11 @@ export default function App() {
   const toast = useToast();
   const templateManager = useTemplateManager(toast.showToast);
   const store = useDeliveryStore(toast.showToast, templateManager);
+  const orderPackingStore = useOrderPackingStore(toast.showToast);
 
   const navigate = (view) => {
-    setActiveView(view === 'delivery' ? 'delivery' : 'dashboard');
+    const allowed = ['dashboard', 'delivery', 'orderPacking'];
+    setActiveView(allowed.includes(view) ? view : 'dashboard');
     sidebar.closeMobile();
     window.scrollTo({top: 0, behavior: 'auto'});
   };
@@ -59,18 +67,40 @@ export default function App() {
     ? store.trips.find((t) => t.id === signatureTripId)
     : null;
 
+  const currentTripSignature = signatureTrip
+    ? signatureTrip.warehouseSignatureHidden
+      ? null
+      : signatureTrip.warehouseSignatureData
+        ? {
+            mode: 'draw',
+            dataUrl: signatureTrip.warehouseSignatureData,
+            sourceText: signatureTrip.warehouseSignatureSourceText || '',
+            textStyle: signatureTrip.warehouseSignerStyle || '',
+          }
+        : signatureTrip.warehouseSigner
+          ? {
+              mode: 'text',
+              text: signatureTrip.warehouseSigner,
+              textStyle: signatureTrip.warehouseSignerStyle || 'plain',
+            }
+          : store.defaultSignature
+    : null;
+
   return (
     <>
       <Sidebar
         activeView={activeView}
         onNavigate={navigate}
         tripCount={store.trips.length}
+        packingPalletCount={orderPackingStore.checkSheetRows.length}
         templateCount={templateManager.families.length}
+        hasDefaultSignature={Boolean(store.defaultSignature)}
         isMobileOpen={sidebar.isMobileOpen}
         onCloseMobile={sidebar.closeMobile}
         onOpenTemplates={() => setTemplateModalOpen(true)}
         onOpenConfig={() => setConfigModalOpen(true)}
-        onToggleTheme={toggleTheme}
+        onOpenPageSetup={() => setPageSetupModalOpen(true)}
+        onOpenDefaultSignature={() => setDefaultSignatureModalOpen(true)}
       />
 
       <Header
@@ -98,6 +128,11 @@ export default function App() {
             onOpenTemplates={() => setTemplateModalOpen(true)}
             onOpenConfig={() => setConfigModalOpen(true)}
           />
+        ) : activeView === 'orderPacking' ? (
+          <OrderPackingPage
+            store={orderPackingStore}
+            showToast={toast.showToast}
+          />
         ) : (
           <DeliveryPage
             store={store}
@@ -105,6 +140,7 @@ export default function App() {
             truckInputRef={truckInputRef}
             shipmentInputRef={shipmentInputRef}
             onOpenSignature={(tripId) => setSignatureTripId(tripId)}
+            onOpenPageSetup={() => setPageSetupModalOpen(true)}
             showToast={toast.showToast}
           />
         )}
@@ -126,6 +162,14 @@ export default function App() {
         }}
       />
 
+      <PageSetupModal
+        open={pageSetupModalOpen}
+        config={store.pageSetup}
+        onClose={() => setPageSetupModalOpen(false)}
+        onSave={store.savePageSetup}
+        onReset={store.resetPageSetup}
+      />
+
       <ShipmentConfigModal
         open={configModalOpen}
         config={store.columnConfig}
@@ -136,12 +180,34 @@ export default function App() {
       />
 
       <SignatureModal
-        open={Boolean(signatureTripId)}
-        initialSignature={signatureTrip?.warehouseSignatureData || ''}
-        onClose={() => setSignatureTripId(null)}
-        onSave={(dataUrl) => {
-          if (signatureTripId) {
-            store.saveWarehouseSignature(signatureTripId, dataUrl);
+        open={Boolean(signatureTripId) || defaultSignatureModalOpen}
+        mode={defaultSignatureModalOpen ? 'default' : 'trip'}
+        initialSignature={
+          defaultSignatureModalOpen
+            ? store.defaultSignature
+            : currentTripSignature
+        }
+        hasDefaultSignature={Boolean(store.defaultSignature)}
+        onClose={() => {
+          setSignatureTripId(null);
+          setDefaultSignatureModalOpen(false);
+        }}
+        onSave={(signature, setAsDefault) => {
+          if (defaultSignatureModalOpen) {
+            store.saveDefaultSignature(signature, setAsDefault);
+          } else if (signatureTripId) {
+            store.saveWarehouseSignature(
+              signatureTripId,
+              signature,
+              setAsDefault,
+            );
+          }
+        }}
+        onClearSaved={(applyToAll) => {
+          if (defaultSignatureModalOpen) {
+            store.saveDefaultSignature(null, applyToAll);
+          } else if (signatureTripId) {
+            store.saveWarehouseSignature(signatureTripId, null, false);
           }
         }}
         onError={toast.showToast}

@@ -1,4 +1,4 @@
-import {forwardRef} from 'react';
+import {forwardRef, useRef} from 'react';
 import {DELIVERY_NOTE_LAYOUTS} from '../../constants/carriers';
 import {
   dateToInputValue,
@@ -9,14 +9,19 @@ export const DeliveryNotePaper = forwardRef(function DeliveryNotePaper(
   {
     trip,
     layoutOverride,
+    defaultSignature,
     selectedCells,
     onSelectCell,
+    onFocusEditableCell,
     onContextMenuCell,
     onDoubleClickEditableCell,
+    onUpdateTripField,
+    onCommitTripFieldHistory,
     onOpenSignature,
   },
   ref,
 ) {
+  const inlineStartValuesRef = useRef({});
   const layout =
     layoutOverride ||
     DELIVERY_NOTE_LAYOUTS[trip.formType] ||
@@ -77,7 +82,7 @@ export const DeliveryNotePaper = forwardRef(function DeliveryNotePaper(
           ? [1, 1, 1, 2]
           : [1, 1, 1, Math.max(1, columnCount - 3)];
 
-  const renderInlineField = (field, type = 'text') => {
+  const renderInlineField = (field, formatKey, type = 'text') => {
     if (trip.isBlank) return '';
     const value =
       field === 'date'
@@ -92,7 +97,34 @@ export const DeliveryNotePaper = forwardRef(function DeliveryNotePaper(
         data-trip-field={field}
         value={value}
         aria-label={field}
-        readOnly
+        onMouseDown={(e) => {
+          if (e.shiftKey) e.preventDefault();
+        }}
+        onFocus={(e) => {
+          inlineStartValuesRef.current[field] = e.target.value;
+          onFocusEditableCell?.(formatKey);
+        }}
+        onChange={(e) => onUpdateTripField?.(field, e.target.value)}
+        onBlur={(e) => {
+          const before = inlineStartValuesRef.current[field];
+          delete inlineStartValuesRef.current[field];
+          if (before !== undefined && before !== e.target.value) {
+            onCommitTripFieldHistory?.(field, before, e.target.value);
+          }
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+            e.preventDefault();
+            e.currentTarget.blur();
+          } else if (e.key === 'Escape') {
+            const before = inlineStartValuesRef.current[field];
+            if (before !== undefined) {
+              onUpdateTripField?.(field, before);
+              delete inlineStartValuesRef.current[field];
+            }
+            e.currentTarget.blur();
+          }
+        }}
       />
     );
   };
@@ -154,18 +186,18 @@ export const DeliveryNotePaper = forwardRef(function DeliveryNotePaper(
       key: 'plate',
       cells: [
         {type: 'label', content: 'Biển số xe (License Plate):'},
-        {type: 'value', content: renderInlineField('plate')},
+        {type: 'value', content: renderInlineField('plate', 'plate-1')},
         {type: 'label', content: 'Tên lái xe (Driver):'},
-        {type: 'value', content: renderInlineField('driver')},
+        {type: 'value', content: renderInlineField('driver', 'plate-3')},
       ],
     },
     {
       key: 'seal',
       cells: [
         {type: 'label', content: 'Số seal (Seal No.):'},
-        {type: 'value', content: renderInlineField('seal')},
+        {type: 'value', content: renderInlineField('seal', 'seal-1')},
         {type: 'label', content: "Số điện thoại lái xe (Driver's phone No.):"},
-        {type: 'value', content: renderInlineField('phone', 'tel')},
+        {type: 'value', content: renderInlineField('phone', 'seal-3', 'tel')},
       ],
     },
     {
@@ -174,7 +206,7 @@ export const DeliveryNotePaper = forwardRef(function DeliveryNotePaper(
         {type: 'label', content: 'Giờ xe đến Fushan (Time arrival at Fushan):'},
         {type: 'value', content: trip.arrivalTime || ''},
         {type: 'label', content: 'Số CMT lái xe (Driver ID):'},
-        {type: 'value', content: renderInlineField('driverId')},
+        {type: 'value', content: renderInlineField('driverId', 'arrival-3')},
       ],
     },
     {
@@ -216,6 +248,18 @@ export const DeliveryNotePaper = forwardRef(function DeliveryNotePaper(
       ],
     },
   ];
+
+  const effectiveWarehouseSig = trip.warehouseSignatureHidden
+    ? null
+    : trip.warehouseSignatureData
+      ? {mode: 'draw', dataUrl: trip.warehouseSignatureData}
+      : trip.warehouseSigner
+        ? {
+            mode: 'text',
+            text: trip.warehouseSigner,
+            textStyle: trip.warehouseSignerStyle || 'plain',
+          }
+        : defaultSignature || null;
 
   return (
     <div className="doc-scroll-box">
@@ -444,7 +488,7 @@ export const DeliveryNotePaper = forwardRef(function DeliveryNotePaper(
                                   data-operation-col={startColumn}
                                   data-operation-colspan={span}
                                   style={style}
-                                  title="Nháy đúp để sửa; chuột phải để định dạng; Shift+click để chọn nhiều ô; Ctrl+Z để hoàn tác"
+                                  title="Nhấp để sửa ô nhập liệu; nháy đúp ô thường để sửa; chuột phải hoặc Ctrl+B/I/U để định dạng; Shift+click để chọn nhiều ô; Ctrl+Z để hoàn tác"
                                   onClick={(e) =>
                                     onSelectCell?.(
                                       e,
@@ -515,17 +559,25 @@ export const DeliveryNotePaper = forwardRef(function DeliveryNotePaper(
                     <tr className="dn-signature-space">
                       <td
                         className="dn-warehouse-signature"
-                        title="Nháy đúp để ký xác nhận kho"
+                        title="Nháy đúp để vẽ hoặc nhập tên xác nhận kho"
                         onDoubleClick={onOpenSignature}
                       >
-                        {trip.warehouseSignatureData ? (
+                        {effectiveWarehouseSig?.mode === 'draw' &&
+                        effectiveWarehouseSig.dataUrl ? (
                           <img
                             className="dn-signature-image"
-                            src={trip.warehouseSignatureData}
+                            src={effectiveWarehouseSig.dataUrl}
                             alt="Chữ ký kho"
                           />
+                        ) : effectiveWarehouseSig?.mode === 'text' &&
+                          effectiveWarehouseSig.text ? (
+                          <span
+                            className={`dn-signature-text${effectiveWarehouseSig.textStyle === 'italic' ? ' is-italic' : ''}`}
+                          >
+                            {effectiveWarehouseSig.text}
+                          </span>
                         ) : (
-                          trip.warehouseSigner || ''
+                          ''
                         )}
                       </td>
                       <td>{trip.securitySigner || ''}</td>

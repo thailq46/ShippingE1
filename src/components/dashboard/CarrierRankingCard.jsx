@@ -16,7 +16,8 @@ export function CarrierRankingCard({ranking}) {
             </div>
             <strong>Chưa có dữ liệu chuyến xe</strong>
             <span>
-              Tải file TRUCK INFO để xem xếp hạng sản lượng theo hãng vận chuyển.
+              Tải file TRUCK INFO để xem xếp hạng sản lượng theo hãng vận
+              chuyển.
             </span>
           </div>
         ) : (
