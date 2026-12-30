@@ -604,6 +604,17 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Căn giữa toàn bộ chữ trong 4 bảng sheet trên web (không ảnh hưởng Excel / Google Sheets) */
+.op-panel .op-table thead th,
+.op-panel .op-table tbody td,
+.op-panel .op-table tbody td.num,
+.op-panel .op-table tfoot td,
+.op-panel .op-table .op-inline-input,
+.op-panel .op-table .op-inline-input.is-wide,
+.op-panel .op-table .op-inline-input.is-num {
+  text-align: center;
+}
+
 .op-inline-input:hover {
   border-color: var(--border-strong);
   background: var(--bg-subtle);
@@ -686,7 +697,49 @@
 .op-page-btns {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.op-page-num {
+  min-width: 30px;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text-main);
+  font-size: 12.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.op-page-num:hover {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.op-page-num.is-active {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: #ffffff;
+}
+
+.op-page-dots {
+  min-width: 22px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-light);
+  font-weight: 600;
+  user-select: none;
 }
 
 /* Modal form layout */

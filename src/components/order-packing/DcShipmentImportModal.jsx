@@ -315,18 +315,6 @@ export function DcShipmentImportModal({
             Hủy
           </button>
 
-          {isLiveDb && (
-            <button
-              type="button"
-              className="btn"
-              disabled={isAppending || preview.toAppend.length === 0}
-              onClick={() => handleConfirm(false)}
-              title="Chỉ nối thêm vào giao diện web để xem thử (không ghi vào Google Sheets)"
-            >
-              Chỉ thêm tạm trên web
-            </button>
-          )}
-
           <button
             type="button"
             className="btn btn-primary"

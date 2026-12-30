@@ -36,6 +36,78 @@ const PAGE_SIZE = 80;
 
 const fmtNum = (n) => Number(n || 0).toLocaleString('en-US');
 
+function getPaginationItems(current, total) {
+  if (total <= 7) {
+    return Array.from({ length: total }, (_, i) => i + 1);
+  }
+  if (current <= 5) {
+    return [1, 2, 3, 4, 5, 6, '...', total];
+  }
+  if (current >= total - 4) {
+    return [
+      1,
+      '...',
+      total - 5,
+      total - 4,
+      total - 3,
+      total - 2,
+      total - 1,
+      total,
+    ];
+  }
+  return [1, '...', current - 1, current, current + 1, '...', total];
+}
+
+function PaginationBar({ page, totalPages, totalItems, unit, onChange }) {
+  const safeTotal = Math.max(1, totalPages);
+  const start = totalItems > 0 ? (page - 1) * PAGE_SIZE + 1 : 0;
+  const end = Math.min(page * PAGE_SIZE, totalItems);
+  const items = getPaginationItems(page, safeTotal);
+
+  return (
+    <div className="op-pagination">
+      <span>
+        Hiển thị {start}–{end} / {fmtNum(totalItems)} {unit}
+      </span>
+      <div className="op-page-btns" role="navigation" aria-label="Phân trang">
+        <button
+          type="button"
+          className="btn btn-sm"
+          disabled={page <= 1}
+          onClick={() => onChange(Math.max(1, page - 1))}
+        >
+          Trước
+        </button>
+        {items.map((item, idx) =>
+          item === '...' ? (
+            <span key={`dots-${idx}`} className="op-page-dots" aria-hidden="true">
+              …
+            </span>
+          ) : (
+            <button
+              key={item}
+              type="button"
+              className={`op-page-num${item === page ? ' is-active' : ''}`}
+              aria-current={item === page ? 'page' : undefined}
+              onClick={() => onChange(item)}
+            >
+              {item}
+            </button>
+          ),
+        )}
+        <button
+          type="button"
+          className="btn btn-sm"
+          disabled={page >= safeTotal}
+          onClick={() => onChange(Math.min(safeTotal, page + 1))}
+        >
+          Sau
+        </button>
+      </div>
+    </div>
+  );
+}
+
 const EMPTY_PLAN_FORM = {
   id: '',
   shipDate: '',
@@ -1093,34 +1165,13 @@ export function OrderPackingPage({ store, showToast }) {
             </table>
           </div>
 
-          <div className="op-pagination">
-            <span>
-              Hiển thị {(planPage - 1) * PAGE_SIZE + 1}–
-              {Math.min(planPage * PAGE_SIZE, filteredPlanRows.length)} /{' '}
-              {fmtNum(filteredPlanRows.length)} dòng
-            </span>
-            <div className="op-page-btns">
-              <button
-                type="button"
-                className="btn btn-sm"
-                disabled={planPage <= 1}
-                onClick={() => setPlanPage((p) => Math.max(1, p - 1))}
-              >
-                Trước
-              </button>
-              <span>
-                Trang {planPage}/{planTotalPages}
-              </span>
-              <button
-                type="button"
-                className="btn btn-sm"
-                disabled={planPage >= planTotalPages}
-                onClick={() => setPlanPage((p) => Math.min(planTotalPages, p + 1))}
-              >
-                Sau
-              </button>
-            </div>
-          </div>
+          <PaginationBar
+            page={planPage}
+            totalPages={planTotalPages}
+            totalItems={filteredPlanRows.length}
+            unit="dòng"
+            onChange={setPlanPage}
+          />
         </section>
       )}
 
@@ -1590,34 +1641,13 @@ export function OrderPackingPage({ store, showToast }) {
             </table>
           </div>
 
-          <div className="op-pagination">
-            <span>
-              Hiển thị {(pkPage - 1) * PAGE_SIZE + 1}–
-              {Math.min(pkPage * PAGE_SIZE, filteredPkRows.length)} /{' '}
-              {fmtNum(filteredPkRows.length)} pallet
-            </span>
-            <div className="op-page-btns">
-              <button
-                type="button"
-                className="btn btn-sm"
-                disabled={pkPage <= 1}
-                onClick={() => setPkPage((p) => Math.max(1, p - 1))}
-              >
-                Trước
-              </button>
-              <span>
-                Trang {pkPage}/{pkTotalPages}
-              </span>
-              <button
-                type="button"
-                className="btn btn-sm"
-                disabled={pkPage >= pkTotalPages}
-                onClick={() => setPkPage((p) => Math.min(pkTotalPages, p + 1))}
-              >
-                Sau
-              </button>
-            </div>
-          </div>
+          <PaginationBar
+            page={pkPage}
+            totalPages={pkTotalPages}
+            totalItems={filteredPkRows.length}
+            unit="pallet"
+            onChange={setPkPage}
+          />
         </section>
       )}
 
@@ -1807,34 +1837,13 @@ export function OrderPackingPage({ store, showToast }) {
                 </table>
               </div>
 
-              <div className="op-pagination">
-                <span>
-                  Hiển thị {(a1Page - 1) * PAGE_SIZE + 1}–
-                  {Math.min(a1Page * PAGE_SIZE, filteredA1Rows.length)} /{' '}
-                  {fmtNum(filteredA1Rows.length)} SKU
-                </span>
-                <div className="op-page-btns">
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    disabled={a1Page <= 1}
-                    onClick={() => setA1Page((p) => Math.max(1, p - 1))}
-                  >
-                    Trước
-                  </button>
-                  <span>
-                    Trang {a1Page}/{a1TotalPages}
-                  </span>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    disabled={a1Page >= a1TotalPages}
-                    onClick={() => setA1Page((p) => Math.min(a1TotalPages, p + 1))}
-                  >
-                    Sau
-                  </button>
-                </div>
-              </div>
+              <PaginationBar
+                page={a1Page}
+                totalPages={a1TotalPages}
+                totalItems={filteredA1Rows.length}
+                unit="SKU"
+                onChange={setA1Page}
+              />
             </>
           )}
         </section>
