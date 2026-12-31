@@ -174,6 +174,183 @@ export function createRowId(prefix = 'row') {
 }
 
 /**
+ * Loại bỏ khoảng trắng 2 đầu (bao gồm \u00A0, tab, newline) và gom khoảng trắng thừa ở giữa.
+ */
+export function trimCollapseText(val) {
+  return String(val ?? '')
+    .replace(/[\u00A0\t\r\n]+/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+function isFormulaInjection(str) {
+  return /^[=+\-@]/.test(str);
+}
+
+function isValidCalendarDate(iso) {
+  const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return false;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  if (y < 2020 || y > 2099 || mo < 1 || mo > 12 || d < 1 || d > 31) {
+    return false;
+  }
+  const dt = new Date(Date.UTC(y, mo - 1, d));
+  return (
+    dt.getUTCFullYear() === y &&
+    dt.getUTCMonth() === mo - 1 &&
+    dt.getUTCDate() === d
+  );
+}
+
+/**
+ * Chuẩn hóa (trim 2 đầu) và kiểm tra toàn bộ các trường nhập liệu khi thêm/sửa 1 dòng Plan ship.
+ * Trả về: { ok, errors: Record<field, string>, warnings: Record<field, string>, value }
+ */
+export function validateAndNormalizePlanRowInput(rawInput, { existingDnSet = null, currentDn = '' } = {}) {
+  const raw = rawInput && typeof rawInput === 'object' ? rawInput : {};
+  const errors = {};
+  const warnings = {};
+
+  // 1. Ship date
+  const shipDateRaw = trimCollapseText(raw.shipDate);
+  let shipDate = '';
+  if (!shipDateRaw) {
+    errors.shipDate = 'Vui lòng chọn ngày Ship (Ship date).';
+  } else {
+    const parsedIso = parseFlexibleDate(shipDateRaw);
+    if (!isValidCalendarDate(parsedIso)) {
+      errors.shipDate = 'Ngày Ship không hợp lệ (cần định dạng YYYY-MM-DD hoặc DD/MM/YYYY, năm 2020–2099).';
+    } else {
+      shipDate = parsedIso;
+    }
+  }
+
+  // 2. SKU (Mã hàng)
+  const skuRaw = trimCollapseText(raw.sku);
+  const sku = skuRaw.toUpperCase();
+  if (!sku) {
+    errors.sku = 'Vui lòng nhập Mã hàng (SKU).';
+  } else if (isFormulaInjection(sku)) {
+    errors.sku = 'Mã hàng không được bắt đầu bằng =, +, - hoặc @.';
+  } else if (sku.length > 80) {
+    errors.sku = 'Mã hàng quá dài (tối đa 80 ký tự).';
+  } else if (/^[\W_]+$/.test(sku)) {
+    errors.sku = 'Mã hàng phải chứa chữ cái hoặc chữ số hợp lệ.';
+  } else {
+    const skuNorm = sku
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]/g, '');
+    if (skuNorm === 'total' || skuNorm === 'tong') {
+      errors.sku = 'Không được dùng từ "TOTAL" hoặc "TỔNG" làm mã hàng.';
+    }
+  }
+
+  // 3. Q'ty / Số lượng
+  const qtyRaw = String(raw.qty ?? '')
+    .replace(/[\s\u00A0,]+/g, '')
+    .trim();
+  let qty = 0;
+  if (!qtyRaw) {
+    errors.qty = 'Vui lòng nhập số lượng (Q\'ty).';
+  } else if (!/^-?\d+(\.\d+)?$/.test(qtyRaw)) {
+    errors.qty = 'Số lượng phải là chữ số hợp lệ (VD: 1420).';
+  } else {
+    const parsedQty = Number(qtyRaw);
+    if (!Number.isFinite(parsedQty)) {
+      errors.qty = 'Số lượng không hợp lệ.';
+    } else if (parsedQty <= 0) {
+      errors.qty = 'Số lượng phải lớn hơn 0.';
+    } else if (!Number.isInteger(parsedQty)) {
+      errors.qty = 'Số lượng phải là số nguyên (không nhập số thập phân).';
+    } else if (parsedQty > 10000000) {
+      errors.qty = 'Số lượng quá lớn (tối đa 10,000,000).';
+    } else {
+      qty = parsedQty;
+    }
+  }
+
+  // 4. DN
+  const dnRaw = trimCollapseText(raw.dn);
+  let dn = dnRaw;
+  if (dn) {
+    if (isFormulaInjection(dn)) {
+      errors.dn = 'Số DN không được bắt đầu bằng =, +, - hoặc @.';
+    } else if (dn.length > 50) {
+      errors.dn = 'Số DN quá dài (tối đa 50 ký tự).';
+    } else if (/^0+$/.test(dn)) {
+      errors.dn = 'Số DN không thể chỉ gồm chữ số 0 (để trống nếu chưa có DN).';
+    } else if (/\s/.test(dn)) {
+      errors.dn = 'Số DN không được chứa khoảng trắng ở giữa.';
+    } else if (
+      existingDnSet &&
+      dn !== trimCollapseText(currentDn) &&
+      existingDnSet.has(dn)
+    ) {
+      warnings.dn = `Số DN "${dn}" đã tồn tại trong Plan ship.`;
+    }
+  } else {
+    warnings.dn = 'Chưa có số DN — Check sheet PK tra cứu theo số DN nên có thể cần điền sau.';
+  }
+
+  // 5. Country
+  const country = trimCollapseText(raw.country).toUpperCase();
+  if (country) {
+    if (isFormulaInjection(country)) {
+      errors.country = 'Country không được bắt đầu bằng =, +, - hoặc @.';
+    } else if (country.length > 20) {
+      errors.country = 'Country quá dài (tối đa 20 ký tự).';
+    }
+  }
+
+  // 6. Forwarder
+  const forwarder = trimCollapseText(raw.forwarder);
+  if (forwarder) {
+    if (isFormulaInjection(forwarder)) {
+      errors.forwarder = 'Forwarder không được bắt đầu bằng =, +, - hoặc @.';
+    } else if (forwarder.length > 60) {
+      errors.forwarder = 'Forwarder quá dài (tối đa 60 ký tự).';
+    }
+  }
+
+  // 7. NCU / CU
+  const ncuCu = trimCollapseText(raw.ncuCu).toUpperCase();
+  if (ncuCu && ncuCu !== 'CU' && ncuCu !== 'NCU') {
+    errors.ncuCu = 'NCU/CU chỉ chấp nhận: CU, NCU hoặc để trống.';
+  }
+
+  // 8. REMARK
+  const remark = trimCollapseText(raw.remark);
+  if (remark) {
+    if (isFormulaInjection(remark)) {
+      errors.remark = 'REMARK không được bắt đầu bằng =, +, - hoặc @.';
+    } else if (remark.length > 200) {
+      errors.remark = 'REMARK quá dài (tối đa 200 ký tự).';
+    }
+  }
+
+  return {
+    ok: Object.keys(errors).length === 0,
+    errors,
+    warnings,
+    value: {
+      ...(raw.id ? { id: raw.id } : {}),
+      shipDate,
+      sku,
+      qty,
+      dn,
+      country,
+      forwarder,
+      ncuCu,
+      remark,
+    },
+  };
+}
+
+/**
  * Tạo map tra cứu nhanh A1 theo SKU (viết hoa)
  */
 export function buildA1Map(a1Rows = []) {

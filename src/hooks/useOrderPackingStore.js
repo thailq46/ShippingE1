@@ -247,27 +247,6 @@ export function useOrderPackingStore(showToast) {
     setStateMeta((prev) => ({ ...prev, projectName }));
   }, []);
 
-  const addOrUpdatePlanRow = useCallback(
-    (rowData) => {
-      setStateMeta((prev) => {
-        const exists = rowData.id
-          ? prev.planRows.findIndex((r) => r.id === rowData.id)
-          : -1;
-        if (exists >= 0) {
-          const next = [...prev.planRows];
-          next[exists] = { ...next[exists], ...rowData };
-          return { ...prev, planRows: next };
-        }
-        return {
-          ...prev,
-          planRows: [...prev.planRows, { ...rowData, id: createRowId('ps') }],
-        };
-      });
-      showToast?.(rowData.id ? 'Đã cập nhật dòng Plan ship.' : 'Đã thêm dòng Plan ship mới.');
-    },
-    [showToast],
-  );
-
   const deletePlanRow = useCallback(
     (id) => {
       setStateMeta((prev) => ({
@@ -278,16 +257,6 @@ export function useOrderPackingStore(showToast) {
     },
     [showToast],
   );
-
-  const clearPlanShip = useCallback(() => {
-    setStateMeta((prev) => ({
-      ...prev,
-      planRows: [],
-      pkOverrides: {},
-      lastFileName: '',
-    }));
-    showToast?.('Đã xóa toàn bộ Plan ship & Check sheet PK.');
-  }, [showToast]);
 
   // ---------------- Check sheet PK manual edits ----------------
   const updatePkField = useCallback((overrideKey, field, value) => {
@@ -721,6 +690,33 @@ export function useOrderPackingStore(showToast) {
     [a1Map, isLiveDb, syncConfig, syncFromGoogleSheets, showToast, columnMapping],
   );
 
+  const addOrUpdatePlanRow = useCallback(
+    async (rowData) => {
+      if (rowData.id) {
+        setStateMeta((prev) => {
+          const exists = prev.planRows.findIndex((r) => r.id === rowData.id);
+          if (exists < 0) return prev;
+          const next = [...prev.planRows];
+          next[exists] = { ...next[exists], ...rowData };
+          return { ...prev, planRows: next };
+        });
+        showToast?.(
+          isLiveDb
+            ? 'Đã cập nhật tạm trên giao diện (chưa ghi đè dòng cũ trên Google Sheets).'
+            : 'Đã cập nhật dòng Plan ship.',
+        );
+        return true;
+      }
+
+      // Thêm mới: luôn ghi nối vào dòng cuối cùng tiếp theo trên Google Sheets (nếu đang Live DB)
+      return appendFromDcShipment({
+        planRows: [rowData],
+        writeToGoogleSheets: isLiveDb,
+      });
+    },
+    [isLiveDb, appendFromDcShipment, showToast],
+  );
+
   // ---------------- Export Excel ----------------
   const exportExcel = useCallback(
     async (includeSheets) => {
@@ -777,7 +773,6 @@ export function useOrderPackingStore(showToast) {
     setProjectName,
     addOrUpdatePlanRow,
     deletePlanRow,
-    clearPlanShip,
     updatePkField,
     resetPkOverride,
     upsertA1Row,

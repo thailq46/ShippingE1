@@ -17,16 +17,20 @@ import {
   Table2,
   Trash2,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Modal } from '../components/common/Modal';
 import { Select } from '../components/common/Select';
 import { DcShipmentImportModal } from '../components/order-packing/DcShipmentImportModal';
 import {
+  buildA1Map,
   buildMultiPalletColorMap,
   buildMultiPalletGroupKey,
+  computePlanShipRow,
   formatDisplayDate,
   formatShortDate,
   splitQtyIntoPallets,
+  trimCollapseText,
+  validateAndNormalizePlanRowInput,
 } from '../services/orderPacking';
 
 const PAGE_SIZE = 80;
@@ -176,6 +180,9 @@ export function OrderPackingPage({ store, showToast }) {
   // Modals
   const [planModalOpen, setPlanModalOpen] = useState(false);
   const [planForm, setPlanForm] = useState(EMPTY_PLAN_FORM);
+  const [planFormErrors, setPlanFormErrors] = useState({});
+  const [planFormSubmitting, setPlanFormSubmitting] = useState(false);
+  const submittingPlanRef = useRef(false);
 
   const [a1ModalOpen, setA1ModalOpen] = useState(false);
   const [a1Form, setA1Form] = useState(EMPTY_A1_FORM);
@@ -422,19 +429,97 @@ export function OrderPackingPage({ store, showToast }) {
     { value: 'MISSING', label: 'Thiếu Master A1' },
   ];
 
-  // Plan row submit
-  const handleSavePlanForm = (e) => {
+  const a1Map = useMemo(() => buildA1Map(store.a1Rows), [store.a1Rows]);
+
+  const existingDnSet = useMemo(() => {
+    const set = new Set();
+    for (const r of store.planRows) {
+      const dn = trimCollapseText(r.dn);
+      if (dn) set.add(dn);
+    }
+    return set;
+  }, [store.planRows]);
+
+  const planFormPreview = useMemo(() => {
+    if (!planModalOpen) return null;
+    const currentDn = planForm.id
+      ? store.planRows.find((r) => r.id === planForm.id)?.dn || ''
+      : '';
+    const check = validateAndNormalizePlanRowInput(planForm, {
+      existingDnSet,
+      currentDn,
+    });
+    const computed =
+      check.value.sku && check.value.qty > 0
+        ? computePlanShipRow(check.value, a1Map)
+        : null;
+    const parts = computed
+      ? splitQtyIntoPallets(computed.qty, computed.qtyPerFullPL)
+      : [];
+    return { check, computed, parts };
+  }, [planModalOpen, planForm, store.planRows, existingDnSet, a1Map]);
+
+  const resetPlanFieldError = (field) => {
+    setPlanFormErrors((prev) => {
+      if (!prev[field]) return prev;
+      const next = { ...prev };
+      delete next[field];
+      return next;
+    });
+  };
+
+  const openNewPlanModal = () => {
+    setPlanForm(EMPTY_PLAN_FORM);
+    setPlanFormErrors({});
+    setPlanModalOpen(true);
+  };
+
+  const closePlanModal = () => {
+    if (planFormSubmitting || store.isAppending) return;
+    setPlanModalOpen(false);
+    setPlanFormErrors({});
+  };
+
+  // Plan row submit (trim 2 đầu + validate toàn diện + ghi thẳng vào dòng cuối Google Sheets)
+  const handleSavePlanForm = async (e) => {
     e.preventDefault();
-    if (!planForm.sku.trim()) {
-      showToast?.('Vui lòng nhập Mã hàng (SKU).');
+    if (submittingPlanRef.current || store.isAppending) return;
+
+    const currentDn = planForm.id
+      ? store.planRows.find((r) => r.id === planForm.id)?.dn || ''
+      : '';
+    const res = validateAndNormalizePlanRowInput(planForm, {
+      existingDnSet,
+      currentDn,
+    });
+
+    // Cập nhật lại giá trị đã trim lên form để người dùng thấy rõ
+    setPlanForm({
+      ...res.value,
+      qty: res.ok ? String(res.value.qty) : planForm.qty,
+    });
+
+    if (!res.ok) {
+      setPlanFormErrors(res.errors);
+      const firstErr = Object.values(res.errors)[0];
+      showToast?.(firstErr || 'Vui lòng kiểm tra lại thông tin dòng Plan ship.');
       return;
     }
-    store.addOrUpdatePlanRow({
-      ...planForm,
-      qty: Number(planForm.qty) || 0,
-    });
-    setPlanModalOpen(false);
-    setPlanForm(EMPTY_PLAN_FORM);
+
+    setPlanFormErrors({});
+    submittingPlanRef.current = true;
+    setPlanFormSubmitting(true);
+    try {
+      const ok = await store.addOrUpdatePlanRow(res.value);
+      if (ok) {
+        setPlanModalOpen(false);
+        setPlanForm(EMPTY_PLAN_FORM);
+        setPlanFormErrors({});
+      }
+    } finally {
+      submittingPlanRef.current = false;
+      setPlanFormSubmitting(false);
+    }
   };
 
   // A1 row submit
@@ -746,35 +831,14 @@ export function OrderPackingPage({ store, showToast }) {
         {(activeTab === 'plan' || activeTab === 'pk') && store.planRows.length > 0 && (
           <div className="op-toolbar-right">
             {activeTab === 'plan' && (
-              <>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => {
-                    setPlanForm(EMPTY_PLAN_FORM);
-                    setPlanModalOpen(true);
-                  }}
-                >
-                  <Plus size={14} />
-                  Thêm dòng
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => {
-                    if (
-                      window.confirm(
-                        'Xóa toàn bộ Plan ship & Check sheet PK hiện tại? (Master A1 vẫn được giữ lại.)',
-                      )
-                    ) {
-                      store.clearPlanShip();
-                    }
-                  }}
-                >
-                  <Trash2 size={14} />
-                  Xóa Plan
-                </button>
-              </>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={openNewPlanModal}
+              >
+                <Plus size={14} />
+                Thêm dòng
+              </button>
             )}
             {activeTab === 'pk' && (
               <button
@@ -825,10 +889,7 @@ export function OrderPackingPage({ store, showToast }) {
               <button
                 type="button"
                 className="btn btn-sm"
-                onClick={() => {
-                  setPlanForm(EMPTY_PLAN_FORM);
-                  setPlanModalOpen(true);
-                }}
+                onClick={openNewPlanModal}
               >
                 <Plus size={14} />
                 Nhập tay 1 dòng
@@ -1029,6 +1090,7 @@ export function OrderPackingPage({ store, showToast }) {
                               forwarder: row.forwarder,
                               ncuCu: row.ncuCu,
                             });
+                            setPlanFormErrors({});
                             setPlanModalOpen(true);
                           }}
                         >
@@ -1732,13 +1794,14 @@ export function OrderPackingPage({ store, showToast }) {
         id="op-plan-modal"
         open={planModalOpen}
         title={planForm.id ? 'Chỉnh sửa dòng Plan ship' : 'Thêm dòng Plan ship'}
-        onClose={() => setPlanModalOpen(false)}
+        onClose={closePlanModal}
         footer={
           <>
             <button
               type="button"
               className="btn"
-              onClick={() => setPlanModalOpen(false)}
+              disabled={planFormSubmitting || store.isAppending}
+              onClick={closePlanModal}
             >
               Hủy
             </button>
@@ -1746,75 +1809,199 @@ export function OrderPackingPage({ store, showToast }) {
               type="submit"
               form="op-plan-form"
               className="btn btn-primary"
+              disabled={planFormSubmitting || store.isAppending}
             >
-              Lưu dòng
+              {planFormSubmitting || store.isAppending ? (
+                <Loader2 size={14} className="op-spin" />
+              ) : null}
+              {!planForm.id && store.isLiveDb
+                ? planFormSubmitting || store.isAppending
+                  ? 'Đang ghi Google Sheets...'
+                  : 'Lưu vào Google Sheets'
+                : 'Lưu dòng'}
             </button>
           </>
         }
       >
-        <form id="op-plan-form" className="op-form-grid" onSubmit={handleSavePlanForm}>
+        <form
+          id="op-plan-form"
+          className="op-form-grid"
+          noValidate
+          onSubmit={handleSavePlanForm}
+        >
+          {store.isLiveDb && (
+            <div
+              className="op-form-field full op-form-note"
+              style={{ marginBottom: 2 }}
+            >
+              {planForm.id
+                ? 'Lưu ý: Chỉnh sửa dòng cũ hiện chỉ áp dụng tạm trên giao diện web (không ghi đè dòng cũ trên Google Sheets).'
+                : `Dữ liệu sẽ được tự động trim khoảng trắng 2 đầu, ghi nối vào dòng cuối cùng tiếp theo trên Google Sheets (hiện có ${fmtNum(store.planRows.length)} dòng dữ liệu) và tự tách pallet sang "${store.columnMapping?.pkDest?.sheetName || 'Check sheet PK'}".`}
+            </div>
+          )}
+
           <div className="op-form-field">
-            <label className="op-form-label">Ship date</label>
+            <label className="op-form-label" htmlFor="op-plan-shipdate">
+              Ship date *
+            </label>
             <input
+              id="op-plan-shipdate"
               type="date"
-              className="op-form-input"
+              className={`op-form-input${planFormErrors.shipDate ? ' is-invalid' : ''}`}
               value={planForm.shipDate}
-              onChange={(e) => setPlanForm((f) => ({ ...f, shipDate: e.target.value }))}
+              onChange={(e) => {
+                setPlanForm((f) => ({ ...f, shipDate: e.target.value }));
+                resetPlanFieldError('shipDate');
+              }}
             />
+            {planFormErrors.shipDate && (
+              <span className="op-field-error">{planFormErrors.shipDate}</span>
+            )}
           </div>
+
           <div className="op-form-field">
-            <label className="op-form-label">DN</label>
+            <label className="op-form-label" htmlFor="op-plan-dn">
+              DN
+            </label>
             <input
+              id="op-plan-dn"
               type="text"
-              className="op-form-input"
+              maxLength={50}
+              className={`op-form-input${planFormErrors.dn ? ' is-invalid' : ''}`}
               placeholder="VD: 86831750"
               value={planForm.dn}
-              onChange={(e) => setPlanForm((f) => ({ ...f, dn: e.target.value }))}
+              onChange={(e) => {
+                setPlanForm((f) => ({ ...f, dn: e.target.value }));
+                resetPlanFieldError('dn');
+              }}
+              onBlur={(e) =>
+                setPlanForm((f) => ({
+                  ...f,
+                  dn: trimCollapseText(e.target.value),
+                }))
+              }
             />
+            {planFormErrors.dn ? (
+              <span className="op-field-error">{planFormErrors.dn}</span>
+            ) : (
+              planFormPreview?.check?.warnings?.dn && (
+                <span className="op-field-warn">
+                  {planFormPreview.check.warnings.dn}
+                </span>
+              )
+            )}
           </div>
+
           <div className="op-form-field">
-            <label className="op-form-label">Mã hàng (SKU) *</label>
+            <label className="op-form-label" htmlFor="op-plan-sku">
+              Mã hàng (SKU) *
+            </label>
             <input
+              id="op-plan-sku"
               type="text"
-              className="op-form-input"
+              maxLength={80}
+              className={`op-form-input${planFormErrors.sku ? ' is-invalid' : ''}`}
               placeholder="VD: GA11760-GB"
               value={planForm.sku}
-              onChange={(e) => setPlanForm((f) => ({ ...f, sku: e.target.value }))}
-              required
+              onChange={(e) => {
+                setPlanForm((f) => ({ ...f, sku: e.target.value }));
+                resetPlanFieldError('sku');
+              }}
+              onBlur={(e) =>
+                setPlanForm((f) => ({
+                  ...f,
+                  sku: trimCollapseText(e.target.value).toUpperCase(),
+                }))
+              }
             />
+            {planFormErrors.sku && (
+              <span className="op-field-error">{planFormErrors.sku}</span>
+            )}
           </div>
+
           <div className="op-form-field">
-            <label className="op-form-label">Q&apos;ty / số lượng *</label>
+            <label className="op-form-label" htmlFor="op-plan-qty">
+              Q&apos;ty / số lượng *
+            </label>
             <input
-              type="number"
-              className="op-form-input"
-              min="0"
+              id="op-plan-qty"
+              type="text"
+              inputMode="numeric"
+              className={`op-form-input${planFormErrors.qty ? ' is-invalid' : ''}`}
               placeholder="VD: 1420"
               value={planForm.qty}
-              onChange={(e) => setPlanForm((f) => ({ ...f, qty: e.target.value }))}
-              required
+              onChange={(e) => {
+                setPlanForm((f) => ({ ...f, qty: e.target.value }));
+                resetPlanFieldError('qty');
+              }}
+              onBlur={(e) =>
+                setPlanForm((f) => ({
+                  ...f,
+                  qty: String(e.target.value || '')
+                    .replace(/[\s\u00A0,]+/g, '')
+                    .trim(),
+                }))
+              }
             />
+            {planFormErrors.qty && (
+              <span className="op-field-error">{planFormErrors.qty}</span>
+            )}
           </div>
+
           <div className="op-form-field">
-            <label className="op-form-label">Country (Thị trường)</label>
+            <label className="op-form-label" htmlFor="op-plan-country">
+              Country (Thị trường)
+            </label>
             <input
+              id="op-plan-country"
               type="text"
-              className="op-form-input"
+              maxLength={20}
+              className={`op-form-input${planFormErrors.country ? ' is-invalid' : ''}`}
               placeholder="US, CA, UK, NL, JP..."
               value={planForm.country}
-              onChange={(e) => setPlanForm((f) => ({ ...f, country: e.target.value }))}
+              onChange={(e) => {
+                setPlanForm((f) => ({ ...f, country: e.target.value }));
+                resetPlanFieldError('country');
+              }}
+              onBlur={(e) =>
+                setPlanForm((f) => ({
+                  ...f,
+                  country: trimCollapseText(e.target.value).toUpperCase(),
+                }))
+              }
             />
+            {planFormErrors.country && (
+              <span className="op-field-error">{planFormErrors.country}</span>
+            )}
           </div>
+
           <div className="op-form-field">
-            <label className="op-form-label">Forwarder</label>
+            <label className="op-form-label" htmlFor="op-plan-fwd">
+              Forwarder
+            </label>
             <input
+              id="op-plan-fwd"
               type="text"
-              className="op-form-input"
+              maxLength={60}
+              className={`op-form-input${planFormErrors.forwarder ? ' is-invalid' : ''}`}
               placeholder="DGF, DSV, DHL Express..."
               value={planForm.forwarder}
-              onChange={(e) => setPlanForm((f) => ({ ...f, forwarder: e.target.value }))}
+              onChange={(e) => {
+                setPlanForm((f) => ({ ...f, forwarder: e.target.value }));
+                resetPlanFieldError('forwarder');
+              }}
+              onBlur={(e) =>
+                setPlanForm((f) => ({
+                  ...f,
+                  forwarder: trimCollapseText(e.target.value),
+                }))
+              }
             />
+            {planFormErrors.forwarder && (
+              <span className="op-field-error">{planFormErrors.forwarder}</span>
+            )}
           </div>
+
           <div className="op-form-field">
             <label className="op-form-label">NCU / CU</label>
             <Select
@@ -1824,19 +2011,72 @@ export function OrderPackingPage({ store, showToast }) {
                 { value: 'NCU', label: 'NCU' },
                 { value: '', label: '(Trống)' },
               ]}
-              onChange={(val) => setPlanForm((f) => ({ ...f, ncuCu: val }))}
+              onChange={(val) => {
+                setPlanForm((f) => ({ ...f, ncuCu: val }));
+                resetPlanFieldError('ncuCu');
+              }}
             />
+            {planFormErrors.ncuCu && (
+              <span className="op-field-error">{planFormErrors.ncuCu}</span>
+            )}
           </div>
+
           <div className="op-form-field">
-            <label className="op-form-label">REMARK</label>
+            <label className="op-form-label" htmlFor="op-plan-remark">
+              REMARK
+            </label>
             <input
+              id="op-plan-remark"
               type="text"
-              className="op-form-input"
+              maxLength={200}
+              className={`op-form-input${planFormErrors.remark ? ' is-invalid' : ''}`}
               placeholder="Batch / ghi chú..."
               value={planForm.remark}
-              onChange={(e) => setPlanForm((f) => ({ ...f, remark: e.target.value }))}
+              onChange={(e) => {
+                setPlanForm((f) => ({ ...f, remark: e.target.value }));
+                resetPlanFieldError('remark');
+              }}
+              onBlur={(e) =>
+                setPlanForm((f) => ({
+                  ...f,
+                  remark: trimCollapseText(e.target.value),
+                }))
+              }
             />
+            {planFormErrors.remark && (
+              <span className="op-field-error">{planFormErrors.remark}</span>
+            )}
           </div>
+
+          {!planForm.id && planFormPreview?.computed && (
+            <div className="op-form-field full">
+              <div className="op-preview-box">
+                {planFormPreview.computed.missingMaster ? (
+                  <span style={{ color: '#dc2626', fontWeight: 600 }}>
+                    ⚠ SKU <code>{planFormPreview.computed.keySku}</code> chưa có
+                    trong Master A1 (vẫn ghi vào Plan ship được, cần bổ sung A1
+                    để chia pallet chính xác).
+                  </span>
+                ) : (
+                  <>
+                    <span>
+                      Khớp Master A1:{' '}
+                      <strong>
+                        {fmtNum(planFormPreview.computed.qtyPerFullPL)} pcs/PL
+                      </strong>
+                    </span>
+                    <span>
+                      Tách thành{' '}
+                      <strong>{planFormPreview.parts.length} pallet</strong>:{' '}
+                      <code>
+                        {planFormPreview.parts.map((p) => p.qty).join(' + ')}
+                      </code>
+                    </span>
+                  </>
+                )}
+              </div>
+            </div>
+          )}
         </form>
       </Modal>
 

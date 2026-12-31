@@ -845,17 +845,38 @@ function parseIsoDateForSheet(iso) {
 }
 
 /**
+ * Trim khoảng trắng 2 đầu (kể cả \u00A0, tab, newline) và gom khoảng trắng thừa.
+ */
+function cleanCellText(val) {
+  return String(val == null ? '' : val)
+    .replace(/[\u00A0\t\r\n]+/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+/**
+ * Kiểm tra ô có dữ liệu thực sự hay không (bỏ qua chuỗi rỗng, chỉ chứa space/\u00A0, công thức trả về "").
+ */
+function hasMeaningfulValue(v) {
+  if (v === null || v === undefined || v === '') return false;
+  if (typeof v === 'number') return !isNaN(v);
+  if (v instanceof Date) return !isNaN(v.getTime());
+  return String(v).replace(/[\s\u00A0]+/g, '') !== '';
+}
+
+/**
  * Chuẩn hóa DN: nếu toàn chữ số thì lưu dạng số (khớp với DN gốc trong Plan ship & Check sheet PK)
  */
 function normalizeDnValue(raw) {
-  const s = String(raw == null ? '' : raw).trim();
+  const s = cleanCellText(raw);
   if (!s) return '';
   if (/^\d+$/.test(s)) return Number(s);
   return s;
 }
 
 /**
- * Tìm dòng dữ liệu thực sự cuối cùng dựa trên các cột chỉ định (bỏ qua dòng chỉ có công thức trống)
+ * Tìm dòng dữ liệu thực sự cuối cùng dựa trên các cột chỉ định (bỏ qua dòng chỉ có công thức trống
+ * hoặc ô chỉ chứa khoảng trắng thừa), đảm bảo dòng đang có dữ liệu tới 440 -> luôn trả 440 -> ghi dòng 441.
  */
 function findLastDataRowByCols(sheet, cols, minDataRow) {
   const maxRow = sheet.getLastRow();
@@ -868,7 +889,7 @@ function findLastDataRowByCols(sheet, cols, minDataRow) {
     const row = values[i];
     for (let k = 0; k < cols.length; k++) {
       const v = row[cols[k] - 1];
-      if (v !== '' && v !== null && v !== undefined) {
+      if (hasMeaningfulValue(v)) {
         return minDataRow + i;
       }
     }
@@ -965,8 +986,13 @@ function doPost(e) {
       return jsonResponse({ok: false, error: 'UNAUTHORIZED'});
     }
 
-    lock.waitLock(15000);
+    if (!lock.tryLock(30000)) {
+      return jsonResponse({ok: false, error: 'LOCK_BUSY'});
+    }
     lockAcquired = true;
+
+    // Ép đồng bộ trạng thái mới nhất sau người trước vừa nhả lock (tránh 2-3 người ghi đè dòng nhau)
+    SpreadsheetApp.flush();
 
     const action = String(body.action || '');
     const ss = openTargetSpreadsheet();
@@ -1004,8 +1030,32 @@ function doPost(e) {
       const pkSheetName = String(
         body.pkSheetName || pkDest.sheetName || DEFAULT_PK_SHEET,
       ).trim();
-      const planRows = Array.isArray(body.planRows) ? body.planRows : [];
+      const rawPlanRows = Array.isArray(body.planRows) ? body.planRows : [];
       const pkRows = Array.isArray(body.pkRows) ? body.pkRows : [];
+
+      // Trim & validate lại toàn bộ dữ liệu phía server (bảo vệ 2 lớp)
+      const planRows = [];
+      for (let i = 0; i < rawPlanRows.length; i++) {
+        const r = rawPlanRows[i] || {};
+        const sku = cleanCellText(r.sku);
+        const qty = Number(String(r.qty == null ? '' : r.qty).replace(/[\s\u00A0,]+/g, ''));
+        if (!sku || /^[=+\-@]/.test(sku) || !isFinite(qty) || qty <= 0) {
+          return jsonResponse({
+            ok: false,
+            error: 'INVALID_ROW_DATA: Dòng ' + (i + 1) + ' thiếu SKU hoặc số lượng không hợp lệ.',
+          });
+        }
+        planRows.push({
+          shipDate: cleanCellText(r.shipDate),
+          sku: sku,
+          qty: qty,
+          dn: cleanCellText(r.dn),
+          remark: cleanCellText(r.remark),
+          country: cleanCellText(r.country).toUpperCase(),
+          forwarder: cleanCellText(r.forwarder),
+          ncuCu: cleanCellText(r.ncuCu).toUpperCase(),
+        });
+      }
 
       if (planRows.length === 0 && pkRows.length === 0) {
         return jsonResponse({ok: false, error: 'NO_ROWS_TO_APPEND'});
@@ -1080,7 +1130,7 @@ function doPost(e) {
             .getRange(planStartRow, colSku, planAppended, 1)
             .setValues(
               planRows.map(function (r) {
-                return [String(r.sku || '').trim()];
+                return [cleanCellText(r.sku)];
               }),
             );
         }
@@ -1107,7 +1157,7 @@ function doPost(e) {
             .getRange(planStartRow, colRemark, planAppended, 1)
             .setValues(
               planRows.map(function (r) {
-                return [String(r.remark || '').trim()];
+                return [cleanCellText(r.remark)];
               }),
             );
         }
@@ -1116,7 +1166,7 @@ function doPost(e) {
             .getRange(planStartRow, colCountry, planAppended, 1)
             .setValues(
               planRows.map(function (r) {
-                return [String(r.country || '').trim().toUpperCase()];
+                return [cleanCellText(r.country).toUpperCase()];
               }),
             );
         }
@@ -1125,7 +1175,7 @@ function doPost(e) {
             .getRange(planStartRow, colForwarder, planAppended, 1)
             .setValues(
               planRows.map(function (r) {
-                return [String(r.forwarder || '').trim()];
+                return [cleanCellText(r.forwarder)];
               }),
             );
         }
@@ -1134,7 +1184,7 @@ function doPost(e) {
             .getRange(planStartRow, colNcuCu, planAppended, 1)
             .setValues(
               planRows.map(function (r) {
-                return [String(r.ncuCu || '').trim().toUpperCase()];
+                return [cleanCellText(r.ncuCu).toUpperCase()];
               }),
             );
         }

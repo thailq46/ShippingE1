@@ -32,6 +32,12 @@ function mapErrorCode(errorText) {
   if (code.includes('NO_ROWS_TO_APPEND')) {
     return 'Không có dòng dữ liệu nào để ghi xuống Google Sheets.';
   }
+  if (code.includes('LOCK_BUSY')) {
+    return 'Hệ thống đang bận xử lý yêu cầu từ người dùng khác. Vui lòng thử bấm lưu lại sau vài giây.';
+  }
+  if (code.includes('INVALID_ROW_DATA')) {
+    return code.split(':').slice(1).join(':').trim() || 'Dữ liệu dòng không hợp lệ.';
+  }
   if (code.includes('UNKNOWN_POST_ACTION')) {
     return 'File OrderPacking.gs trên Apps Script chưa được cập nhật bản mới (thiếu appendOrderPacking / saveColumnMapping). Hãy copy lại apps-script/OrderPacking.gs và Deploy → New version.';
   }
