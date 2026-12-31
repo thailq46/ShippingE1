@@ -18,16 +18,45 @@ import {
   pingOrderPackingSheet,
 } from '../services/orderPackingSync';
 
+const ENV_PACKING_SYNC_CONFIG = {
+  webAppUrl: String(import.meta.env.VITE_ORDER_PACKING_WEB_APP_URL || '').trim(),
+  apiKey: String(import.meta.env.VITE_ORDER_PACKING_API_KEY || '').trim(),
+  a1SheetName: String(import.meta.env.VITE_ORDER_PACKING_A1_SHEET || '').trim(),
+  planSheetName: String(import.meta.env.VITE_ORDER_PACKING_PLAN_SHEET || '').trim(),
+};
+
 const DEFAULT_PACKING_SYNC_CONFIG = {
-  webAppUrl: '',
-  apiKey: '',
-  a1SheetName: 'A1',
-  planSheetName: 'Plan ship',
+  webAppUrl: ENV_PACKING_SYNC_CONFIG.webAppUrl,
+  apiKey: ENV_PACKING_SYNC_CONFIG.apiKey,
+  a1SheetName: ENV_PACKING_SYNC_CONFIG.a1SheetName || 'A1',
+  planSheetName: ENV_PACKING_SYNC_CONFIG.planSheetName || 'Plan ship',
   autoRefreshSec: 60, // 0 = tắt tự động làm mới định kỳ
   refreshOnFocus: true, // tự làm mới khi quay lại tab trình duyệt
   lastSyncedAt: '',
   spreadsheetName: '',
+  disconnected: false,
 };
+
+function loadInitialSyncConfig() {
+  const saved = safeLoadJson(STORAGE_KEYS.ORDER_PACKING_SYNC_CONFIG, {}) || {};
+  const manuallyDisconnected = Boolean(saved.disconnected);
+  const savedUrl = String(saved.webAppUrl || '').trim();
+  const savedKey = String(saved.apiKey || '').trim();
+  const savedA1 = String(saved.a1SheetName || '').trim();
+  const savedPlan = String(saved.planSheetName || '').trim();
+
+  return {
+    ...DEFAULT_PACKING_SYNC_CONFIG,
+    ...saved,
+    webAppUrl: manuallyDisconnected
+      ? ''
+      : savedUrl || DEFAULT_PACKING_SYNC_CONFIG.webAppUrl,
+    apiKey: savedKey || (manuallyDisconnected ? '' : DEFAULT_PACKING_SYNC_CONFIG.apiKey),
+    a1SheetName: savedA1 || DEFAULT_PACKING_SYNC_CONFIG.a1SheetName,
+    planSheetName: savedPlan || DEFAULT_PACKING_SYNC_CONFIG.planSheetName,
+    disconnected: manuallyDisconnected,
+  };
+}
 
 function safeRemoveKey(key) {
   try {
@@ -56,20 +85,17 @@ function safeSaveJson(key, value) {
 }
 
 export function useOrderPackingStore(showToast) {
-  const [syncConfig, setSyncConfig] = useState(() => ({
-    ...DEFAULT_PACKING_SYNC_CONFIG,
-    ...(safeLoadJson(STORAGE_KEYS.ORDER_PACKING_SYNC_CONFIG, {}) || {}),
-  }));
+  const [syncConfig, setSyncConfig] = useState(() => loadInitialSyncConfig());
   const isLiveDb = Boolean(String(syncConfig.webAppUrl || '').trim());
 
   const [a1Rows, setA1Rows] = useState(() => {
-    const cfg = safeLoadJson(STORAGE_KEYS.ORDER_PACKING_SYNC_CONFIG, {});
-    if (String(cfg?.webAppUrl || '').trim()) return [];
+    const cfg = loadInitialSyncConfig();
+    if (String(cfg.webAppUrl || '').trim()) return [];
     return safeLoadJson(STORAGE_KEYS.ORDER_PACKING_A1, []);
   });
   const [stateMeta, setStateMeta] = useState(() => {
-    const cfg = safeLoadJson(STORAGE_KEYS.ORDER_PACKING_SYNC_CONFIG, {});
-    const isLive = Boolean(String(cfg?.webAppUrl || '').trim());
+    const cfg = loadInitialSyncConfig();
+    const isLive = Boolean(String(cfg.webAppUrl || '').trim());
     const saved = safeLoadJson(STORAGE_KEYS.ORDER_PACKING_STATE, null);
     return {
       projectName: saved?.projectName || 'CGY4- P26',
@@ -87,9 +113,7 @@ export function useOrderPackingStore(showToast) {
   const [isSyncing, setIsSyncing] = useState(false);
   const [isAppending, setIsAppending] = useState(false);
   const [syncStatus, setSyncStatus] = useState(() =>
-    String(
-      safeLoadJson(STORAGE_KEYS.ORDER_PACKING_SYNC_CONFIG, {})?.webAppUrl || '',
-    ).trim()
+    String(loadInitialSyncConfig().webAppUrl || '').trim()
       ? 'idle'
       : 'offline',
   ); // 'offline' | 'idle' | 'syncing' | 'connected' | 'error'
@@ -412,7 +436,9 @@ export function useOrderPackingStore(showToast) {
   const saveSyncConfig = useCallback((partial) => {
     setSyncConfig((prev) => {
       const next = { ...prev, ...partial };
-      if (!String(next.webAppUrl || '').trim()) {
+      const hasUrl = Boolean(String(next.webAppUrl || '').trim());
+      next.disconnected = !hasUrl;
+      if (!hasUrl) {
         setSyncStatus('offline');
         setSyncError('');
       }
@@ -426,6 +452,7 @@ export function useOrderPackingStore(showToast) {
       webAppUrl: '',
       lastSyncedAt: '',
       spreadsheetName: '',
+      disconnected: true,
     }));
     setSyncStatus('offline');
     setSyncError('');
@@ -440,6 +467,7 @@ export function useOrderPackingStore(showToast) {
         ...prev,
         ...cfg,
         spreadsheetName: data.spreadsheetName || prev.spreadsheetName,
+        disconnected: false,
       }));
       return data;
     },
@@ -531,6 +559,7 @@ export function useOrderPackingStore(showToast) {
           ...cfg,
           spreadsheetName: data.spreadsheetName || prev.spreadsheetName,
           lastSyncedAt: syncedAt,
+          disconnected: false,
         }));
         setSyncStatus('connected');
         setSyncError('');
