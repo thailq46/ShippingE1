@@ -16,9 +16,8 @@ import {
   Sheet,
   Table2,
   Trash2,
-  Upload,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Modal } from '../components/common/Modal';
 import { Select } from '../components/common/Select';
 import { DcShipmentImportModal } from '../components/order-packing/DcShipmentImportModal';
@@ -156,11 +155,7 @@ function VxButton({ value, onClick, title }) {
 }
 
 export function OrderPackingPage({ store, showToast }) {
-  const fileInputRef = useRef(null);
-  const a1FileInputRef = useRef(null);
-
   const [activeTab, setActiveTab] = useState('plan'); // 'plan' | 'pk' | 'summary' | 'a1'
-  const [dragOver, setDragOver] = useState(false);
 
   // Filters
   const [searchQuery, setSearchQuery] = useState('');
@@ -281,27 +276,6 @@ export function OrderPackingPage({ store, showToast }) {
   useEffect(() => {
     setA1Page(1);
   }, [a1Search]);
-
-  const handleFileChange = async (e, mode = 'auto') => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    const info = await store.importExcelFile(file, mode);
-    if (info && info.planCount > 0 && mode !== 'a1Only') {
-      setActiveTab('plan');
-    }
-  };
-
-  const handleDrop = async (e) => {
-    e.preventDefault();
-    setDragOver(false);
-    const file = e.dataTransfer.files?.[0];
-    if (!file) return;
-    const info = await store.importExcelFile(file, 'auto');
-    if (info && info.planCount > 0) {
-      setActiveTab('plan');
-    }
-  };
 
   // Filtered datasets
   const matchesCommonFilters = (row) => {
@@ -485,22 +459,6 @@ export function OrderPackingPage({ store, showToast }) {
 
   return (
     <div className="op-page">
-      {/* Hidden file inputs */}
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept=".xlsx,.xlsm,.xls"
-        style={{ display: 'none' }}
-        onChange={(e) => handleFileChange(e, 'auto')}
-      />
-      <input
-        ref={a1FileInputRef}
-        type="file"
-        accept=".xlsx,.xlsm,.xls"
-        style={{ display: 'none' }}
-        onChange={(e) => handleFileChange(e, 'a1Only')}
-      />
-
       {/* Hero Header */}
       <section className="op-hero-card">
         <div className="op-hero-left">
@@ -621,20 +579,6 @@ export function OrderPackingPage({ store, showToast }) {
                 aria-hidden="true"
               />
             )}
-          </button>
-
-          <button
-            type="button"
-            className="btn btn-sm"
-            disabled={store.isImporting}
-            onClick={() => fileInputRef.current?.click()}
-          >
-            {store.isImporting ? (
-              <Loader2 size={15} className="op-spin" />
-            ) : (
-              <Upload size={15} />
-            )}
-            Tải Excel
           </button>
 
           <button
@@ -846,58 +790,37 @@ export function OrderPackingPage({ store, showToast }) {
         )}
       </div>
 
-      {/* Empty Upload Dropzone when no Plan ship data */}
+      {/* Empty State when no Plan ship data */}
       {(activeTab === 'plan' || activeTab === 'pk' || activeTab === 'summary') &&
         store.planRows.length === 0 && (
-          <div
-            className={`op-dropzone${dragOver ? ' is-dragover' : ''}`}
-            role="button"
-            tabIndex={0}
-            onClick={() => fileInputRef.current?.click()}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') fileInputRef.current?.click();
-            }}
-            onDragOver={(e) => {
-              e.preventDefault();
-              setDragOver(true);
-            }}
-            onDragLeave={() => setDragOver(false)}
-            onDrop={handleDrop}
-          >
+          <div className="op-dropzone">
             <div className="op-dropzone-icon">
-              {store.isImporting ? (
-                <Loader2 size={22} className="op-spin" />
-              ) : (
-                <Upload size={22} />
-              )}
+              <Sheet size={22} />
             </div>
             <div className="op-dropzone-title">
-              Kéo thả file Excel Order Packing hoặc file Shipment DC vào đây
+              Chưa có dữ liệu Plan ship
             </div>
             <div className="op-dropzone-desc">
-              Hỗ trợ file đầy đủ (<code>A1</code>, <code>Plan ship</code>,{' '}
-              <code>Check sheet PK</code>) hoặc file Shipment lẻ của DC. Dữ liệu{' '}
-              <strong>Master A1</strong> hiện có: <strong>{store.a1Rows.length} SKU</strong>.
+              Dữ liệu được tải trực tiếp từ <strong>Google Sheets</strong> (<code>A1</code>,{' '}
+              <code>Plan ship</code>). Dữ liệu <strong>Master A1</strong> hiện có:{' '}
+              <strong>{store.a1Rows.length} SKU</strong>.
             </div>
-            <div
-              className="op-dropzone-actions"
-              onClick={(e) => e.stopPropagation()}
-            >
+            <div className="op-dropzone-actions">
               <button
                 type="button"
                 className="btn btn-sm btn-primary"
                 onClick={openGsModal}
               >
                 <Sheet size={14} />
-                Tải từ Google Sheets
+                {store.isLiveDb ? 'Cài đặt DB' : 'Kết nối Google Sheets'}
               </button>
               <button
                 type="button"
                 className="btn btn-sm"
-                onClick={() => fileInputRef.current?.click()}
+                onClick={() => setDcModalOpen(true)}
               >
-                <Upload size={14} />
-                Chọn file Excel
+                <FileSpreadsheet size={14} />
+                Làm từ file DC
               </button>
               <button
                 type="button"
@@ -1700,14 +1623,6 @@ export function OrderPackingPage({ store, showToast }) {
             <div className="op-toolbar-right">
               <button
                 type="button"
-                className="btn btn-sm"
-                onClick={() => a1FileInputRef.current?.click()}
-              >
-                <Upload size={14} />
-                Nạp sheet A1 từ Excel
-              </button>
-              <button
-                type="button"
                 className="btn btn-sm btn-primary"
                 onClick={() => {
                   setA1Form(EMPTY_A1_FORM);
@@ -1722,8 +1637,9 @@ export function OrderPackingPage({ store, showToast }) {
 
           {store.a1Rows.length === 0 ? (
             <div className="op-empty">
-              Chưa có dữ liệu Master A1. Hãy nhấn <strong>Nạp sheet A1 từ Excel</strong> hoặc{' '}
-              <strong>Tải Excel</strong> file Order Packing đầy đủ để lưu vào trình duyệt.
+              Chưa có dữ liệu Master A1. Hãy kết nối <strong>Google Sheets</strong> và bấm{' '}
+              <strong>Làm mới</strong> để tải sheet <code>A1</code>, hoặc bấm{' '}
+              <strong>Thêm SKU</strong> để thêm thủ công.
             </div>
           ) : (
             <>

@@ -12,7 +12,6 @@ import {
   normalizeSkuKey,
   parseFlexibleDate,
   parseNumeric,
-  parseOrderPackingFile,
 } from '../services/orderPacking';
 import {
   appendOrderPackingToSheet,
@@ -111,7 +110,6 @@ export function useOrderPackingStore(showToast) {
     };
   });
 
-  const [isImporting, setIsImporting] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const [isAppending, setIsAppending] = useState(false);
@@ -134,7 +132,6 @@ export function useOrderPackingStore(showToast) {
       : 'offline',
   ); // 'offline' | 'idle' | 'syncing' | 'connected' | 'error'
   const [syncError, setSyncError] = useState('');
-  const [lastImportInfo, setLastImportInfo] = useState(null);
 
   useEffect(() => {
     safeSaveJson(STORAGE_KEYS.ORDER_PACKING_SYNC_CONFIG, syncConfig);
@@ -244,92 +241,6 @@ export function useOrderPackingStore(showToast) {
       types: [...types].sort(),
     };
   }, [computedPlanRows]);
-
-  // ---------------- Import actions ----------------
-  const importExcelFile = useCallback(
-    async (file, mode = 'auto') => {
-      if (!file) return null;
-      setIsImporting(true);
-      try {
-        // Yield 1 tick so spinner paints smoothly
-        await new Promise((r) => setTimeout(r, 20));
-        const buffer = await file.arrayBuffer();
-        const parsed = parseOrderPackingFile(buffer, file.name);
-
-        let updatedA1 = false;
-        let updatedPlan = false;
-
-        if (parsed.a1Rows && parsed.a1Rows.length > 0 && mode !== 'planOnly') {
-          setA1Rows(parsed.a1Rows);
-          updatedA1 = true;
-        }
-
-        if (mode !== 'a1Only' && parsed.planRows.length > 0) {
-          setStateMeta((prev) => ({
-            ...prev,
-            planRows:
-              mode === 'append'
-                ? [...prev.planRows, ...parsed.planRows]
-                : parsed.planRows,
-            pkOverrides:
-              mode === 'append'
-                ? { ...prev.pkOverrides, ...parsed.overrides }
-                : parsed.overrides,
-            lastFileName: file.name,
-          }));
-          updatedPlan = true;
-        } else if (mode === 'a1Only' && updatedA1) {
-          setStateMeta((prev) => ({ ...prev, lastFileName: file.name }));
-        }
-
-        const info = {
-          fileName: file.name,
-          a1Count: parsed.a1Rows?.length || 0,
-          a1Duplicates: parsed.a1Duplicates || [],
-          planCount: parsed.planRows.length,
-          overrideCount: Object.keys(parsed.overrides || {}).length,
-          a1SheetName: parsed.a1SheetName,
-          planSheetName: parsed.planSheetName,
-          pkSheetName: parsed.pkSheetName,
-        };
-        setLastImportInfo(info);
-
-        if (!updatedA1 && !updatedPlan) {
-          showToast?.(
-            `Không tìm thấy dữ liệu A1 hoặc Plan ship hợp lệ trong "${file.name}".`,
-          );
-          return info;
-        }
-
-        const parts = [];
-        if (updatedA1) {
-          parts.push(
-            `${parsed.a1Rows.length} SKU từ "${parsed.a1SheetName}"` +
-              (parsed.a1Duplicates.length
-                ? ` (bỏ qua ${parsed.a1Duplicates.length} trùng)`
-                : ''),
-          );
-        }
-        if (updatedPlan) {
-          parts.push(
-            `${parsed.planRows.length} dòng Plan ship từ "${parsed.planSheetName}"`,
-          );
-        }
-        if (info.overrideCount > 0) {
-          parts.push(`giữ lại ${info.overrideCount} dòng check kho`);
-        }
-        showToast?.(`Đã nạp: ${parts.join(' · ')}.`);
-        return info;
-      } catch (err) {
-        console.error('OrderPacking import error:', err);
-        showToast?.(`Lỗi đọc file Excel: ${err?.message || err}`);
-        return null;
-      } finally {
-        setIsImporting(false);
-      }
-    },
-    [showToast],
-  );
 
   // ---------------- Plan ship CRUD ----------------
   const setProjectName = useCallback((projectName) => {
@@ -845,10 +756,8 @@ export function useOrderPackingStore(showToast) {
     summaryMatrix,
     projectName: stateMeta.projectName,
     lastFileName: stateMeta.lastFileName,
-    lastImportInfo,
     stats,
     filterOptions,
-    isImporting,
     isExporting,
     isSyncing,
     isAppending,
@@ -865,7 +774,6 @@ export function useOrderPackingStore(showToast) {
     testSyncConnection,
     syncFromGoogleSheets,
     appendFromDcShipment,
-    importExcelFile,
     setProjectName,
     addOrUpdatePlanRow,
     deletePlanRow,
