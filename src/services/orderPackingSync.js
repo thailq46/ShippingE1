@@ -38,6 +38,21 @@ function mapErrorCode(errorText) {
   if (code.includes('INVALID_ROW_DATA')) {
     return code.split(':').slice(1).join(':').trim() || 'Dữ liệu dòng không hợp lệ.';
   }
+  if (code.includes('JWT_SECRET_NOT_CONFIGURED')) {
+    return 'Chưa cấu hình JWT_SECRET trong Script Properties của OrderPacking.gs.';
+  }
+  if (code.includes('TOKEN_EXPIRED')) {
+    return 'Phiên đăng nhập đã hết hạn (10 phút). Vui lòng đăng nhập lại.';
+  }
+  if (code.includes('TOKEN_INVALID')) {
+    return 'Token đăng nhập không hợp lệ. Vui lòng đăng nhập lại.';
+  }
+  if (code.includes('AUTH_REQUIRED')) {
+    return 'Vui lòng đăng nhập tài khoản Admin để thực hiện thao tác này.';
+  }
+  if (code.includes('FORBIDDEN_ADMIN_ONLY')) {
+    return 'Tài khoản của bạn không có quyền Admin để chỉnh sửa dữ liệu.';
+  }
   if (code.includes('UNKNOWN_POST_ACTION')) {
     return 'File OrderPacking.gs trên Apps Script chưa được cập nhật bản mới (thiếu appendOrderPacking / saveColumnMapping). Hãy copy lại apps-script/OrderPacking.gs và Deploy → New version.';
   }
@@ -113,12 +128,17 @@ export function fetchOrderPackingColumnMapping(config) {
   return getOrderPackingRequest(config, 'getColumnMapping');
 }
 
-export async function saveOrderPackingColumnMapping(config, columnMapping) {
+export async function saveOrderPackingColumnMapping(
+  config,
+  columnMapping,
+  authToken = '',
+) {
   const base = normalizeWebAppUrl(config?.webAppUrl);
   const apiKey = String(config?.apiKey || '').trim();
   const payload = {
     action: 'saveColumnMapping',
     columnMapping,
+    ...(authToken ? { authToken } : {}),
     ...(apiKey ? { apiKey } : {}),
   };
 
@@ -163,6 +183,8 @@ export async function appendOrderPackingToSheet(
     pkRows = [],
     pkSheetName = 'Check sheet PK',
     columnMapping = null,
+    source = 'manual',
+    authToken = '',
   } = {},
 ) {
   const base = normalizeWebAppUrl(config?.webAppUrl);
@@ -173,6 +195,8 @@ export async function appendOrderPackingToSheet(
     pkSheetName,
     planRows,
     pkRows,
+    source,
+    ...(authToken ? { authToken } : {}),
     ...(columnMapping ? { columnMapping } : {}),
     ...(apiKey ? { apiKey } : {}),
   };

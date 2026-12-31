@@ -86,7 +86,17 @@ function safeSaveJson(key, value) {
   }
 }
 
-export function useOrderPackingStore(showToast) {
+export function useOrderPackingStore(showToast, auth) {
+  const canEdit = Boolean(auth?.isAdmin);
+  const authToken = auth?.token || '';
+  const handleAuthError = auth?.handleAuthError;
+
+  const requireAdmin = useCallback(() => {
+    if (canEdit) return true;
+    showToast?.('Bạn cần đăng nhập tài khoản Admin để chỉnh sửa dữ liệu Order Packing.');
+    return false;
+  }, [canEdit, showToast]);
+
   const [syncConfig, setSyncConfig] = useState(() => loadInitialSyncConfig());
   const isLiveDb = Boolean(String(syncConfig.webAppUrl || '').trim());
 
@@ -243,40 +253,50 @@ export function useOrderPackingStore(showToast) {
   }, [computedPlanRows]);
 
   // ---------------- Plan ship CRUD ----------------
-  const setProjectName = useCallback((projectName) => {
-    setStateMeta((prev) => ({ ...prev, projectName }));
-  }, []);
+  const setProjectName = useCallback(
+    (projectName) => {
+      if (!requireAdmin()) return;
+      setStateMeta((prev) => ({ ...prev, projectName }));
+    },
+    [requireAdmin],
+  );
 
   const deletePlanRow = useCallback(
     (id) => {
+      if (!requireAdmin()) return;
       setStateMeta((prev) => ({
         ...prev,
         planRows: prev.planRows.filter((r) => r.id !== id),
       }));
       showToast?.('Đã xóa dòng Plan ship.');
     },
-    [showToast],
+    [requireAdmin, showToast],
   );
 
   // ---------------- Check sheet PK manual edits ----------------
-  const updatePkField = useCallback((overrideKey, field, value) => {
-    setStateMeta((prev) => {
-      const current = prev.pkOverrides[overrideKey] || {};
-      return {
-        ...prev,
-        pkOverrides: {
-          ...prev.pkOverrides,
-          [overrideKey]: {
-            ...current,
-            [field]: value,
+  const updatePkField = useCallback(
+    (overrideKey, field, value) => {
+      if (!requireAdmin()) return;
+      setStateMeta((prev) => {
+        const current = prev.pkOverrides[overrideKey] || {};
+        return {
+          ...prev,
+          pkOverrides: {
+            ...prev.pkOverrides,
+            [overrideKey]: {
+              ...current,
+              [field]: value,
+            },
           },
-        },
-      };
-    });
-  }, []);
+        };
+      });
+    },
+    [requireAdmin],
+  );
 
   const resetPkOverride = useCallback(
     (overrideKey) => {
+      if (!requireAdmin()) return;
       setStateMeta((prev) => {
         if (!prev.pkOverrides[overrideKey]) return prev;
         const next = { ...prev.pkOverrides };
@@ -285,12 +305,13 @@ export function useOrderPackingStore(showToast) {
       });
       showToast?.('Đã khôi phục dòng pallet về giá trị chia tự động.');
     },
-    [showToast],
+    [requireAdmin, showToast],
   );
 
   // ---------------- Master A1 CRUD ----------------
   const upsertA1Row = useCallback(
     (rowData) => {
+      if (!requireAdmin()) return false;
       const key = normalizeSkuKey(rowData.sku);
       if (!key) {
         showToast?.('Vui lòng nhập mã SKU.');
@@ -317,32 +338,38 @@ export function useOrderPackingStore(showToast) {
       showToast?.(`Đã lưu Master A1: ${rowData.sku}`);
       return true;
     },
-    [showToast],
+    [requireAdmin, showToast],
   );
 
   const deleteA1Row = useCallback(
     (id) => {
+      if (!requireAdmin()) return;
       setA1Rows((prev) => prev.filter((r) => r.id !== id));
       showToast?.('Đã xóa SKU khỏi Master A1.');
     },
-    [showToast],
+    [requireAdmin, showToast],
   );
 
   // ---------------- Google Sheets Live DB Sync (Apps Script) ----------------
-  const saveSyncConfig = useCallback((partial) => {
-    setSyncConfig((prev) => {
-      const next = { ...prev, ...partial };
-      const hasUrl = Boolean(String(next.webAppUrl || '').trim());
-      next.disconnected = !hasUrl;
-      if (!hasUrl) {
-        setSyncStatus('offline');
-        setSyncError('');
-      }
-      return next;
-    });
-  }, []);
+  const saveSyncConfig = useCallback(
+    (partial) => {
+      if (!requireAdmin()) return;
+      setSyncConfig((prev) => {
+        const next = { ...prev, ...partial };
+        const hasUrl = Boolean(String(next.webAppUrl || '').trim());
+        next.disconnected = !hasUrl;
+        if (!hasUrl) {
+          setSyncStatus('offline');
+          setSyncError('');
+        }
+        return next;
+      });
+    },
+    [requireAdmin],
+  );
 
   const disconnectDb = useCallback(() => {
+    if (!requireAdmin()) return;
     setSyncConfig((prev) => ({
       ...prev,
       webAppUrl: '',
@@ -353,7 +380,7 @@ export function useOrderPackingStore(showToast) {
     setSyncStatus('offline');
     setSyncError('');
     showToast?.('Đã ngắt kết nối Google Sheets Live DB (chuyển về chế độ Offline Excel).');
-  }, [showToast]);
+  }, [requireAdmin, showToast]);
 
   const applyRemoteColumnMapping = useCallback((data) => {
     if (!data?.columnMapping) return;
@@ -376,11 +403,18 @@ export function useOrderPackingStore(showToast) {
 
   const saveColumnMapping = useCallback(
     async (nextMapping, { saveToGoogleSheets = isLiveDb } = {}) => {
+      if (!requireAdmin()) {
+        throw new Error('FORBIDDEN_ADMIN_ONLY');
+      }
       const normalized = normalizeColumnMapping(nextMapping);
       if (saveToGoogleSheets && isLiveDb) {
         setIsSavingMapping(true);
         try {
-          const data = await saveOrderPackingColumnMapping(syncConfig, normalized);
+          const data = await saveOrderPackingColumnMapping(
+            syncConfig,
+            normalized,
+            authToken,
+          );
           const savedNorm = normalizeColumnMapping(data.columnMapping || normalized);
           const nextMeta = {
             source: data.columnMappingMeta?.source || 'sheet',
@@ -398,8 +432,10 @@ export function useOrderPackingStore(showToast) {
           );
           return savedNorm;
         } catch (err) {
-          const msg = err?.message || String(err);
-          showToast?.(`Lỗi lưu cấu hình cột: ${msg}`);
+          if (!handleAuthError?.(err)) {
+            const msg = err?.message || String(err);
+            showToast?.(`Lỗi lưu cấu hình cột: ${msg}`);
+          }
           throw err;
         } finally {
           setIsSavingMapping(false);
@@ -420,7 +456,7 @@ export function useOrderPackingStore(showToast) {
       showToast?.('Đã lưu cấu hình cột trên máy này (chế độ Offline).');
       return normalized;
     },
-    [isLiveDb, syncConfig, showToast],
+    [isLiveDb, syncConfig, showToast, requireAdmin, authToken, handleAuthError],
   );
 
   const testSyncConnection = useCallback(
@@ -608,7 +644,14 @@ export function useOrderPackingStore(showToast) {
 
   // ---------------- Append DC Shipment -> Plan ship + Check sheet PK ----------------
   const appendFromDcShipment = useCallback(
-    async ({ planRows: incomingRows = [], writeToGoogleSheets = true } = {}) => {
+    async ({
+      planRows: incomingRows = [],
+      writeToGoogleSheets = true,
+      source = 'dcImport',
+    } = {}) => {
+      if (source !== 'dcImport' && !requireAdmin()) {
+        return false;
+      }
       if (!incomingRows.length) {
         showToast?.('Không có dòng dữ liệu DC Shipment nào để thêm.');
         return false;
@@ -643,6 +686,8 @@ export function useOrderPackingStore(showToast) {
             })),
             pkSheetName: columnMapping.pkDest?.sheetName || 'Check sheet PK',
             columnMapping,
+            source,
+            authToken,
           });
 
           // Cập nhật giao diện ngay lập tức rồi đồng bộ lại từ Google Sheets
@@ -670,7 +715,9 @@ export function useOrderPackingStore(showToast) {
           return true;
         } catch (err) {
           console.error('Append DC Shipment to Google Sheets failed:', err);
-          showToast?.(`Lỗi ghi vào Google Sheets: ${err?.message || err}`);
+          if (!handleAuthError?.(err)) {
+            showToast?.(`Lỗi ghi vào Google Sheets: ${err?.message || err}`);
+          }
           return false;
         } finally {
           setIsAppending(false);
@@ -687,11 +734,22 @@ export function useOrderPackingStore(showToast) {
       );
       return true;
     },
-    [a1Map, isLiveDb, syncConfig, syncFromGoogleSheets, showToast, columnMapping],
+    [
+      a1Map,
+      isLiveDb,
+      syncConfig,
+      syncFromGoogleSheets,
+      showToast,
+      columnMapping,
+      requireAdmin,
+      authToken,
+      handleAuthError,
+    ],
   );
 
   const addOrUpdatePlanRow = useCallback(
     async (rowData) => {
+      if (!requireAdmin()) return false;
       if (rowData.id) {
         setStateMeta((prev) => {
           const exists = prev.planRows.findIndex((r) => r.id === rowData.id);
@@ -708,13 +766,14 @@ export function useOrderPackingStore(showToast) {
         return true;
       }
 
-      // Thêm mới: luôn ghi nối vào dòng cuối cùng tiếp theo trên Google Sheets (nếu đang Live DB)
+      // Thêm mới: luôn ghi nối vào dòng cuối cùng tiếp theo trên Google Sheets (bắt buộc quyền Admin!)
       return appendFromDcShipment({
         planRows: [rowData],
         writeToGoogleSheets: isLiveDb,
+        source: 'manual',
       });
     },
-    [isLiveDb, appendFromDcShipment, showToast],
+    [requireAdmin, isLiveDb, appendFromDcShipment, showToast],
   );
 
   // ---------------- Export Excel ----------------
@@ -759,6 +818,7 @@ export function useOrderPackingStore(showToast) {
     isAppending,
     isSavingMapping,
     isLiveDb,
+    canEdit,
     syncStatus,
     syncError,
     syncConfig,

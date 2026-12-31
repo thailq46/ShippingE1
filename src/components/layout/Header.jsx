@@ -1,4 +1,5 @@
-import {FolderOpen, Menu, Moon, PanelLeft, Settings, Sun} from 'lucide-react';
+import {FolderOpen, LogIn, Menu, Moon, PanelLeft, Settings, Sun} from 'lucide-react';
+import {formatRemainingTime} from '../modals/LoginModal';
 
 export function Header({
   activeView,
@@ -11,6 +12,8 @@ export function Header({
   onToggleTheme,
   onOpenTemplates,
   onOpenConfig,
+  auth,
+  onOpenLogin,
 }) {
   const title =
     activeView === 'dashboard'
@@ -82,12 +85,35 @@ export function Header({
             {isDark ? <Sun size={18} /> : <Moon size={18} />}
           </button>
 
-          <div className="header-avatar-chip">
-            <span className="header-avatar-dot" aria-hidden="true">
-              G1
-            </span>
-            <span className="header-avatar-name">Shipping WH</span>
-          </div>
+          {auth?.isAuthenticated ? (
+            <button
+              type="button"
+              className={`header-auth-chip${auth.isAdmin ? ' is-admin' : ''}`}
+              title={`Tài khoản ${auth.user?.displayName} (${auth.isAdmin ? 'Admin' : 'User'}) — Nhấn để quản lý hoặc đăng xuất`}
+              onClick={onOpenLogin}
+            >
+              <span className="auth-role-dot" aria-hidden="true">
+                {auth.isAdmin ? 'A' : 'U'}
+              </span>
+              <span className="header-avatar-name">
+                {auth.user?.displayName || auth.user?.username}
+              </span>
+              <span
+                className={`header-auth-timer${auth.remainingSec <= 120 ? ' is-warn' : ''}`}
+              >
+                {formatRemainingTime(auth.remainingSec)}
+              </span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn btn-sm header-auth-btn"
+              onClick={onOpenLogin}
+            >
+              <LogIn size={14} />
+              <span className="btn-label-text">Đăng nhập</span>
+            </button>
+          )}
         </div>
       </div>
     </header>

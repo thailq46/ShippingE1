@@ -5,6 +5,7 @@ import '@fontsource/be-vietnam-pro/700.css';
 import {StrictMode} from 'react';
 import {createRoot} from 'react-dom/client';
 import App from './App.jsx';
+import './styles/auth.css';
 import './styles/dashboard.css';
 import './styles/delivery-note-paper.css';
 import './styles/delivery.css';

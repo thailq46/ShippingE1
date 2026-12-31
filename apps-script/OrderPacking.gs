@@ -81,16 +81,28 @@ function colLetterToIndex(letter) {
 
 function normalizeColumnMapping(input) {
   const src = input && typeof input === 'object' ? input : {};
-  const dcIn = src.dcSource && typeof src.dcSource === 'object' ? src.dcSource : {};
-  const planIn = src.planDest && typeof src.planDest === 'object' ? src.planDest : {};
+  const dcIn =
+    src.dcSource && typeof src.dcSource === 'object' ? src.dcSource : {};
+  const planIn =
+    src.planDest && typeof src.planDest === 'object' ? src.planDest : {};
   const pkIn = src.pkDest && typeof src.pkDest === 'object' ? src.pkDest : {};
 
-  const fields = ['shipDate', 'sku', 'qty', 'dn', 'remark', 'country', 'forwarder', 'ncuCu'];
+  const fields = [
+    'shipDate',
+    'sku',
+    'qty',
+    'dn',
+    'remark',
+    'country',
+    'forwarder',
+    'ncuCu',
+  ];
   const dcSource = {};
   const planDest = {
     minDataRow: Math.max(
       2,
-      parseInt(planIn.minDataRow, 10) || DEFAULT_COLUMN_MAPPING.planDest.minDataRow,
+      parseInt(planIn.minDataRow, 10) ||
+        DEFAULT_COLUMN_MAPPING.planDest.minDataRow,
     ),
   };
 
@@ -98,13 +110,16 @@ function normalizeColumnMapping(input) {
     const k = fields[i];
     const rawAlias = dcIn[k];
     dcSource[k] =
-      rawAlias !== undefined && rawAlias !== null && String(rawAlias).trim() !== ''
+      rawAlias !== undefined &&
+      rawAlias !== null &&
+      String(rawAlias).trim() !== ''
         ? Array.isArray(rawAlias)
           ? rawAlias.join(', ')
           : String(rawAlias).trim()
         : DEFAULT_COLUMN_MAPPING.dcSource[k];
 
-    planDest[k] = normalizeColLetter(planIn[k]) || DEFAULT_COLUMN_MAPPING.planDest[k];
+    planDest[k] =
+      normalizeColLetter(planIn[k]) || DEFAULT_COLUMN_MAPPING.planDest[k];
   }
 
   const pkDest = {
@@ -117,10 +132,11 @@ function normalizeColumnMapping(input) {
     ),
     dn: normalizeColLetter(pkIn.dn) || DEFAULT_COLUMN_MAPPING.pkDest.dn,
     palletQty:
-      normalizeColLetter(pkIn.palletQty) || DEFAULT_COLUMN_MAPPING.pkDest.palletQty,
+      normalizeColLetter(pkIn.palletQty) ||
+      DEFAULT_COLUMN_MAPPING.pkDest.palletQty,
   };
 
-  return { dcSource: dcSource, planDest: planDest, pkDest: pkDest };
+  return {dcSource: dcSource, planDest: planDest, pkDest: pkDest};
 }
 
 function readColumnMappingFromSheet(ss) {
@@ -168,7 +184,9 @@ function saveColumnMappingToSheet(ss, inputMapping) {
   let sheet = ss.getSheetByName(CONFIG_SHEET_NAME);
   if (!sheet) {
     sheet = ss.insertSheet(CONFIG_SHEET_NAME);
-    sheet.getRange(1, 1, 1, 4).setValues([['key', 'value', 'updatedAt', 'note']]);
+    sheet
+      .getRange(1, 1, 1, 4)
+      .setValues([['key', 'value', 'updatedAt', 'note']]);
     sheet.getRange(1, 1, 1, 4).setFontWeight('bold');
     sheet.setFrozenRows(1);
     sheet.setColumnWidth(1, 220);
@@ -337,7 +355,67 @@ function getScriptConfig() {
   return {
     apiKey: (props.getProperty('API_KEY') || '').trim(),
     spreadsheetId: (props.getProperty('SPREADSHEET_ID') || '').trim(),
+    jwtSecret: (props.getProperty('JWT_SECRET') || '').trim(),
   };
+}
+
+function base64UrlEncodeBytes(bytes) {
+  return Utilities.base64EncodeWebSafe(bytes).replace(/=+$/g, '');
+}
+
+function base64UrlDecodeString(b64url) {
+  let s = String(b64url || '')
+    .replace(/-/g, '+')
+    .replace(/_/g, '/');
+  while (s.length % 4 !== 0) s += '=';
+  return Utilities.newBlob(Utilities.base64Decode(s)).getDataAsString('UTF-8');
+}
+
+function constantTimeEqual(a, b) {
+  const sa = String(a || '');
+  const sb = String(b || '');
+  if (sa.length !== sb.length) return false;
+  let diff = 0;
+  for (let i = 0; i < sa.length; i++) {
+    diff |= sa.charCodeAt(i) ^ sb.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+function verifyAdminJwt(token) {
+  const {jwtSecret} = getScriptConfig();
+  if (!jwtSecret) {
+    return {ok: false, error: 'JWT_SECRET_NOT_CONFIGURED'};
+  }
+  const raw = String(token || '').trim();
+  if (!raw) return {ok: false, error: 'AUTH_REQUIRED'};
+  const parts = raw.split('.');
+  if (parts.length !== 3) return {ok: false, error: 'TOKEN_INVALID'};
+
+  try {
+    const header = JSON.parse(base64UrlDecodeString(parts[0]));
+    if (!header || header.alg !== 'HS256') {
+      return {ok: false, error: 'TOKEN_INVALID'};
+    }
+    const signingInput = parts[0] + '.' + parts[1];
+    const expectedSig = base64UrlEncodeBytes(
+      Utilities.computeHmacSha256Signature(signingInput, jwtSecret),
+    );
+    if (!constantTimeEqual(expectedSig, parts[2])) {
+      return {ok: false, error: 'TOKEN_INVALID'};
+    }
+    const payload = JSON.parse(base64UrlDecodeString(parts[1]));
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (!payload || !payload.exp || nowSec >= Number(payload.exp)) {
+      return {ok: false, error: 'TOKEN_EXPIRED'};
+    }
+    if (String(payload.role || '').toLowerCase() !== 'admin') {
+      return {ok: false, error: 'FORBIDDEN_ADMIN_ONLY'};
+    }
+    return {ok: true, payload: payload};
+  } catch (err) {
+    return {ok: false, error: 'TOKEN_INVALID'};
+  }
 }
 
 function isAuthorized(providedKey) {
@@ -595,7 +673,9 @@ function detectPlanCols(headerRow) {
 }
 
 function readPlanShipSheet(sheet, tz, columnMapping) {
-  const mapping = normalizeColumnMapping(columnMapping || DEFAULT_COLUMN_MAPPING);
+  const mapping = normalizeColumnMapping(
+    columnMapping || DEFAULT_COLUMN_MAPPING,
+  );
   const pd = mapping.planDest;
   const fallbackColIndices = {
     shipDate: colLetterToIndex(pd.shipDate) - 1,
@@ -619,7 +699,10 @@ function readPlanShipSheet(sheet, tz, columnMapping) {
     fallbackColIndices.ncuCu + 1,
   );
   const lastRow = sheet.getLastRow();
-  const lastCol = Math.min(Math.max(sheet.getLastColumn(), maxConfiguredCol), 60);
+  const lastCol = Math.min(
+    Math.max(sheet.getLastColumn(), maxConfiguredCol),
+    60,
+  );
   if (lastRow < 2) {
     return {rows: [], headerRow: -1};
   }
@@ -658,10 +741,23 @@ function readPlanShipSheet(sheet, tz, columnMapping) {
       }
     }
     // Bổ sung fallback từ cấu hình _AppConfig nếu cột nào không tự khớp tên header
-    const fKeys = ['shipDate', 'sku', 'qty', 'dn', 'remark', 'country', 'forwarder', 'ncuCu'];
+    const fKeys = [
+      'shipDate',
+      'sku',
+      'qty',
+      'dn',
+      'remark',
+      'country',
+      'forwarder',
+      'ncuCu',
+    ];
     for (let k = 0; k < fKeys.length; k++) {
       const key = fKeys[k];
-      if (cols[key] === -1 && fallbackColIndices[key] >= 0 && fallbackColIndices[key] < lastCol) {
+      if (
+        cols[key] === -1 &&
+        fallbackColIndices[key] >= 0 &&
+        fallbackColIndices[key] < lastCol
+      ) {
         cols[key] = fallbackColIndices[key];
       }
     }
@@ -1001,6 +1097,10 @@ function doPost(e) {
     }
 
     if (action === 'saveColumnMapping') {
+      const adminAuth = verifyAdminJwt(body.authToken);
+      if (!adminAuth.ok) {
+        return jsonResponse({ok: false, error: adminAuth.error});
+      }
       const saved = saveColumnMappingToSheet(ss, body.columnMapping);
       return jsonResponse({
         ok: true,
@@ -1017,6 +1117,16 @@ function doPost(e) {
     }
 
     if (action === 'appendOrderPacking') {
+      // Cho phép user thường / chưa đăng nhập tạo Order Packing từ file DC ('dcImport').
+      // Thêm dòng thủ công ('manual' hoặc thiếu source) bắt buộc JWT admin hợp lệ!
+      const appendSource = String(body.source || 'manual').trim();
+      if (appendSource !== 'dcImport') {
+        const adminAuth = verifyAdminJwt(body.authToken);
+        if (!adminAuth.ok) {
+          return jsonResponse({ok: false, error: adminAuth.error});
+        }
+      }
+
       const storedMappingInfo = readColumnMappingFromSheet(ss);
       const activeMapping = body.columnMapping
         ? normalizeColumnMapping(body.columnMapping)
@@ -1038,11 +1148,16 @@ function doPost(e) {
       for (let i = 0; i < rawPlanRows.length; i++) {
         const r = rawPlanRows[i] || {};
         const sku = cleanCellText(r.sku);
-        const qty = Number(String(r.qty == null ? '' : r.qty).replace(/[\s\u00A0,]+/g, ''));
+        const qty = Number(
+          String(r.qty == null ? '' : r.qty).replace(/[\s\u00A0,]+/g, ''),
+        );
         if (!sku || /^[=+\-@]/.test(sku) || !isFinite(qty) || qty <= 0) {
           return jsonResponse({
             ok: false,
-            error: 'INVALID_ROW_DATA: Dòng ' + (i + 1) + ' thiếu SKU hoặc số lượng không hợp lệ.',
+            error:
+              'INVALID_ROW_DATA: Dòng ' +
+              (i + 1) +
+              ' thiếu SKU hoặc số lượng không hợp lệ.',
           });
         }
         planRows.push({
@@ -1113,7 +1228,8 @@ function doPost(e) {
           keyCols.length ? keyCols : [8, 9, 10],
           planMinRow,
         );
-        const templatePlanRow = lastPlanData >= planMinRow ? lastPlanData : planMinRow;
+        const templatePlanRow =
+          lastPlanData >= planMinRow ? lastPlanData : planMinRow;
         planStartRow = lastPlanData + 1;
         planAppended = planRows.length;
 
@@ -1121,36 +1237,35 @@ function doPost(e) {
           const dVals = planRows.map(function (r) {
             return [parseIsoDateForSheet(r.shipDate)];
           });
-          const dRange = planSheet.getRange(planStartRow, colShipDate, planAppended, 1);
+          const dRange = planSheet.getRange(
+            planStartRow,
+            colShipDate,
+            planAppended,
+            1,
+          );
           dRange.setValues(dVals);
           dRange.setNumberFormat('mm/dd/yyyy');
         }
         if (colSku >= 1) {
-          planSheet
-            .getRange(planStartRow, colSku, planAppended, 1)
-            .setValues(
-              planRows.map(function (r) {
-                return [cleanCellText(r.sku)];
-              }),
-            );
+          planSheet.getRange(planStartRow, colSku, planAppended, 1).setValues(
+            planRows.map(function (r) {
+              return [cleanCellText(r.sku)];
+            }),
+          );
         }
         if (colQty >= 1) {
-          planSheet
-            .getRange(planStartRow, colQty, planAppended, 1)
-            .setValues(
-              planRows.map(function (r) {
-                return [Number(r.qty) || 0];
-              }),
-            );
+          planSheet.getRange(planStartRow, colQty, planAppended, 1).setValues(
+            planRows.map(function (r) {
+              return [Number(r.qty) || 0];
+            }),
+          );
         }
         if (colDn >= 1) {
-          planSheet
-            .getRange(planStartRow, colDn, planAppended, 1)
-            .setValues(
-              planRows.map(function (r) {
-                return [normalizeDnValue(r.dn)];
-              }),
-            );
+          planSheet.getRange(planStartRow, colDn, planAppended, 1).setValues(
+            planRows.map(function (r) {
+              return [normalizeDnValue(r.dn)];
+            }),
+          );
         }
         if (colRemark >= 1) {
           planSheet
@@ -1180,13 +1295,11 @@ function doPost(e) {
             );
         }
         if (colNcuCu >= 1) {
-          planSheet
-            .getRange(planStartRow, colNcuCu, planAppended, 1)
-            .setValues(
-              planRows.map(function (r) {
-                return [cleanCellText(r.ncuCu).toUpperCase()];
-              }),
-            );
+          planSheet.getRange(planStartRow, colNcuCu, planAppended, 1).setValues(
+            planRows.map(function (r) {
+              return [cleanCellText(r.ncuCu).toUpperCase()];
+            }),
+          );
         }
 
         // Tự động xác định toàn bộ các cột còn lại (ngoài cột input) để kéo công thức xuống
@@ -1246,22 +1359,18 @@ function doPost(e) {
         pkAppended = pkRows.length;
 
         if (colPkDn >= 1) {
-          pkSheet
-            .getRange(pkStartRow, colPkDn, pkAppended, 1)
-            .setValues(
-              pkRows.map(function (r) {
-                return [normalizeDnValue(r.dn)];
-              }),
-            );
+          pkSheet.getRange(pkStartRow, colPkDn, pkAppended, 1).setValues(
+            pkRows.map(function (r) {
+              return [normalizeDnValue(r.dn)];
+            }),
+          );
         }
         if (colPkQty >= 1) {
-          pkSheet
-            .getRange(pkStartRow, colPkQty, pkAppended, 1)
-            .setValues(
-              pkRows.map(function (r) {
-                return [Number(r.palletQty) || 0];
-              }),
-            );
+          pkSheet.getRange(pkStartRow, colPkQty, pkAppended, 1).setValues(
+            pkRows.map(function (r) {
+              return [Number(r.palletQty) || 0];
+            }),
+          );
         }
 
         // Tự động kéo công thức cho tất cả các cột còn lại (ngoài DN và SL Pallet)

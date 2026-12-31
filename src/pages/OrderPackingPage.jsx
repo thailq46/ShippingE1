@@ -1,7 +1,6 @@
 import {
   AlertTriangle,
   CheckCircle2,
-  Columns3,
   Database,
   Download,
   FileSpreadsheet,
@@ -138,27 +137,8 @@ const EMPTY_A1_FORM = {
   cornerSideDim: '',
 };
 
-function cycleVX(current) {
-  if (!current) return 'V';
-  if (String(current).toUpperCase() === 'V') return 'X';
-  return '';
-}
-
-function VxButton({ value, onClick, title }) {
-  const v = String(value || '').toUpperCase();
-  return (
-    <button
-      type="button"
-      className={`op-vx-btn${v === 'V' ? ' is-v' : v === 'X' ? ' is-x' : ''}`}
-      title={title || 'Nhấn để đổi: Trống → V → X'}
-      onClick={onClick}
-    >
-      {v || '·'}
-    </button>
-  );
-}
-
-export function OrderPackingPage({ store, showToast }) {
+export function OrderPackingPage({ store, auth, onOpenLogin, showToast }) {
+  const canEdit = Boolean(store.canEdit);
   const [activeTab, setActiveTab] = useState('plan'); // 'plan' | 'pk' | 'summary' | 'a1'
 
   // Filters
@@ -170,7 +150,6 @@ export function OrderPackingPage({ store, showToast }) {
   const [typeFilter, setTypeFilter] = useState('ALL');
   const [layerFilter, setLayerFilter] = useState('ALL');
   const [a1Search, setA1Search] = useState('');
-  const [showCheckCols, setShowCheckCols] = useState(false);
 
   // Pagination
   const [planPage, setPlanPage] = useState(1);
@@ -555,10 +534,23 @@ export function OrderPackingPage({ store, showToast }) {
                 type="text"
                 className="op-project-input"
                 value={store.projectName}
+                readOnly={!canEdit}
+                disabled={!canEdit}
                 onChange={(e) => store.setProjectName(e.target.value)}
                 aria-label="Tên Project"
               />
             </span>
+            {!canEdit && (
+              <button
+                type="button"
+                className="op-readonly-banner"
+                style={{ cursor: 'pointer' }}
+                title="Nhấn để đăng nhập tài khoản Admin"
+                onClick={onOpenLogin}
+              >
+                Chỉ xem &amp; tạo từ file DC · Đăng nhập Admin để sửa
+              </button>
+            )}
             {store.isLiveDb && (
               <span
                 className={`op-live-badge${
@@ -639,32 +631,34 @@ export function OrderPackingPage({ store, showToast }) {
             </button>
           )}
 
-          <button
-            type="button"
-            className="btn btn-sm"
-            disabled={store.isSyncing}
-            onClick={openGsModal}
-            title={
-              store.isLiveDb
-                ? 'Cấu hình kết nối Live DB Google Sheets'
-                : 'Kết nối trực tiếp Google Sheets (Live DB)'
-            }
-          >
-            <Sheet size={15} />
-            {store.isLiveDb ? 'Cài đặt DB' : 'Google Sheets'}
-            {store.isLiveDb && (
-              <span
-                className={`op-sync-dot${
-                  store.syncStatus === 'error'
-                    ? ' is-err'
-                    : store.syncStatus === 'connected'
-                      ? ' is-live'
-                      : ''
-                }`}
-                aria-hidden="true"
-              />
-            )}
-          </button>
+          {canEdit && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={store.isSyncing}
+              onClick={openGsModal}
+              title={
+                store.isLiveDb
+                  ? 'Cấu hình kết nối Live DB Google Sheets'
+                  : 'Kết nối trực tiếp Google Sheets (Live DB)'
+              }
+            >
+              <Sheet size={15} />
+              {store.isLiveDb ? 'Cài đặt DB' : 'Google Sheets'}
+              {store.isLiveDb && (
+                <span
+                  className={`op-sync-dot${
+                    store.syncStatus === 'error'
+                      ? ' is-err'
+                      : store.syncStatus === 'connected'
+                        ? ' is-live'
+                        : ''
+                  }`}
+                  aria-hidden="true"
+                />
+              )}
+            </button>
+          )}
 
           <button
             type="button"
@@ -828,28 +822,16 @@ export function OrderPackingPage({ store, showToast }) {
           </button>
         </div>
 
-        {(activeTab === 'plan' || activeTab === 'pk') && store.planRows.length > 0 && (
+        {canEdit && activeTab === 'plan' && store.planRows.length > 0 && (
           <div className="op-toolbar-right">
-            {activeTab === 'plan' && (
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={openNewPlanModal}
-              >
-                <Plus size={14} />
-                Thêm dòng
-              </button>
-            )}
-            {activeTab === 'pk' && (
-              <button
-                type="button"
-                className={`btn btn-sm${showCheckCols ? ' btn-primary' : ''}`}
-                onClick={() => setShowCheckCols((v) => !v)}
-              >
-                <Columns3 size={14} />
-                {showCheckCols ? 'Thu gọn cột check (S:AJ)' : 'Mở cột check kho (S:AJ)'}
-              </button>
-            )}
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={openNewPlanModal}
+            >
+              <Plus size={14} />
+              Thêm dòng
+            </button>
           </div>
         )}
       </div>
@@ -873,27 +855,31 @@ export function OrderPackingPage({ store, showToast }) {
               <button
                 type="button"
                 className="btn btn-sm btn-primary"
-                onClick={openGsModal}
-              >
-                <Sheet size={14} />
-                {store.isLiveDb ? 'Cài đặt DB' : 'Kết nối Google Sheets'}
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm"
                 onClick={() => setDcModalOpen(true)}
               >
                 <FileSpreadsheet size={14} />
                 Làm từ file DC
               </button>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={openNewPlanModal}
-              >
-                <Plus size={14} />
-                Nhập tay 1 dòng
-              </button>
+              {canEdit && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={openGsModal}
+                >
+                  <Sheet size={14} />
+                  {store.isLiveDb ? 'Cài đặt DB' : 'Kết nối Google Sheets'}
+                </button>
+              )}
+              {canEdit && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={openNewPlanModal}
+                >
+                  <Plus size={14} />
+                  Nhập tay 1 dòng
+                </button>
+              )}
             </div>
           </div>
         )}
@@ -1010,7 +996,7 @@ export function OrderPackingPage({ store, showToast }) {
                   <th className="is-calc-col">Số PL tách</th>
                   <th className="is-calc-col">Pallet size</th>
                   <th className="is-input-col">NCU/CU</th>
-                  <th>Sửa</th>
+                  {canEdit && <th>Sửa</th>}
                 </tr>
               </thead>
               <tbody>
@@ -1073,38 +1059,40 @@ export function OrderPackingPage({ store, showToast }) {
                       </td>
                       <td>{row.palletSize || '-'}</td>
                       <td className="ctr is-input-cell">{row.ncuCu}</td>
-                      <td className="ctr">
-                        <button
-                          type="button"
-                          className="op-row-btn"
-                          title="Chỉnh sửa dòng"
-                          onClick={() => {
-                            setPlanForm({
-                              id: row.id,
-                              shipDate: row.shipDate,
-                              sku: row.sku,
-                              qty: String(row.qty),
-                              dn: row.dn,
-                              remark: row.remark,
-                              country: row.country,
-                              forwarder: row.forwarder,
-                              ncuCu: row.ncuCu,
-                            });
-                            setPlanFormErrors({});
-                            setPlanModalOpen(true);
-                          }}
-                        >
-                          <Pencil size={13} />
-                        </button>
-                        <button
-                          type="button"
-                          className="op-row-btn is-danger"
-                          title="Xóa dòng"
-                          onClick={() => store.deletePlanRow(row.id)}
-                        >
-                          <Trash2 size={13} />
-                        </button>
-                      </td>
+                      {canEdit && (
+                        <td className="ctr">
+                          <button
+                            type="button"
+                            className="op-row-btn"
+                            title="Chỉnh sửa dòng"
+                            onClick={() => {
+                              setPlanForm({
+                                id: row.id,
+                                shipDate: row.shipDate,
+                                sku: row.sku,
+                                qty: String(row.qty),
+                                dn: row.dn,
+                                remark: row.remark,
+                                country: row.country,
+                                forwarder: row.forwarder,
+                                ncuCu: row.ncuCu,
+                              });
+                              setPlanFormErrors({});
+                              setPlanModalOpen(true);
+                            }}
+                          >
+                            <Pencil size={13} />
+                          </button>
+                          <button
+                            type="button"
+                            className="op-row-btn is-danger"
+                            title="Xóa dòng"
+                            onClick={() => store.deletePlanRow(row.id)}
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </td>
+                      )}
                     </tr>
                   );
                 })}
@@ -1226,45 +1214,7 @@ export function OrderPackingPage({ store, showToast }) {
                   <th className="is-calc-col">Hộp trống (P)</th>
                   <th className="is-calc-col">Hộp có hàng (Q)</th>
                   <th className="is-calc-col">Tổng hộp (R)</th>
-                  {showCheckCols && (
-                    <>
-                      <th className="is-check-col">Cân nặng (S)</th>
-                      <th className="is-check-col">Số Pallet / ID (T)</th>
-                      <th className="is-check-col" title="Tem OVERPACK & cháy nổ (lần 1)">
-                        OVPK1
-                      </th>
-                      <th className="is-check-col" title="Packing List (lần 1)">
-                        PKL1
-                      </th>
-                      <th className="is-check-col" title="Tem địa chỉ - IMEI (lần 1)">
-                        IMEI1
-                      </th>
-                      <th className="is-check-col" title="SL thực tế vs tem (lần 1)">
-                        SL1
-                      </th>
-                      <th className="is-check-col">Cao1</th>
-                      <th className="is-check-col">Dài1</th>
-                      <th className="is-check-col">Rộng1</th>
-                      <th>In tem</th>
-                      <th>Dán tem</th>
-                      <th className="is-check2-col" title="Tem OVERPACK & cháy nổ (lần 2)">
-                        OVPK2
-                      </th>
-                      <th className="is-check2-col" title="Packing List (lần 2)">
-                        PKL2
-                      </th>
-                      <th className="is-check2-col" title="Tem địa chỉ - IMEI (lần 2)">
-                        IMEI2
-                      </th>
-                      <th className="is-check2-col" title="SL thực tế vs tem (lần 2)">
-                        SL2
-                      </th>
-                      <th className="is-check2-col">Cao2</th>
-                      <th className="is-check2-col">Dài2</th>
-                      <th className="is-check2-col">Rộng2</th>
-                    </>
-                  )}
-                  <th>Khôi phục</th>
+                  {canEdit && <th>Khôi phục</th>}
                 </tr>
               </thead>
               <tbody>
@@ -1280,15 +1230,19 @@ export function OrderPackingPage({ store, showToast }) {
                     >
                     <td className="ctr sticky-col-1">{row.no}</td>
                     <td className="ctr">
-                      <input
-                        type="text"
-                        className="op-inline-input"
-                        value={row.checker || ''}
-                        placeholder="..."
-                        onChange={(e) =>
-                          store.updatePkField(row.overrideKey, 'checker', e.target.value)
-                        }
-                      />
+                      {canEdit ? (
+                        <input
+                          type="text"
+                          className="op-inline-input"
+                          value={row.checker || ''}
+                          placeholder="..."
+                          onChange={(e) =>
+                            store.updatePkField(row.overrideKey, 'checker', e.target.value)
+                          }
+                        />
+                      ) : (
+                        <span>{row.checker || '—'}</span>
+                      )}
                     </td>
                     <td className="ctr">{row.boxPerLayerJp || '-'}</td>
                     <td className="ctr">{formatDisplayDate(row.shipDate)}</td>
@@ -1308,15 +1262,19 @@ export function OrderPackingPage({ store, showToast }) {
                     <td className="ctr">{row.country}</td>
                     <td className="ctr">{row.ncuCu}</td>
                     <td>
-                      <input
-                        type="text"
-                        className="op-inline-input is-wide"
-                        value={row.remark || ''}
-                        placeholder="Ghi chú..."
-                        onChange={(e) =>
-                          store.updatePkField(row.overrideKey, 'manualRemark', e.target.value)
-                        }
-                      />
+                      {canEdit ? (
+                        <input
+                          type="text"
+                          className="op-inline-input is-wide"
+                          value={row.remark || ''}
+                          placeholder="Ghi chú..."
+                          onChange={(e) =>
+                            store.updatePkField(row.overrideKey, 'manualRemark', e.target.value)
+                          }
+                        />
+                      ) : (
+                        <span>{row.remark || ''}</span>
+                      )}
                     </td>
                     <td className="ctr col-layer">
                       <span
@@ -1330,23 +1288,27 @@ export function OrderPackingPage({ store, showToast }) {
                     <td className="ctr">{row.ct || '-'}</td>
                     <td className="ctr">{row.forwarder}</td>
                     <td className="num">
-                      <input
-                        type="number"
-                        className="op-inline-input is-num"
-                        value={row.palletQty}
-                        onChange={(e) =>
-                          store.updatePkField(
-                            row.overrideKey,
-                            'palletQtyOverride',
-                            e.target.value,
-                          )
-                        }
-                        title={
-                          row.isQtyOverridden
-                            ? `Đã sửa tay (tự động: ${row.originalPalletQty})`
-                            : 'Có thể sửa tay số lượng pallet nếu cần'
-                        }
-                      />
+                      {canEdit ? (
+                        <input
+                          type="number"
+                          className="op-inline-input is-num"
+                          value={row.palletQty}
+                          onChange={(e) =>
+                            store.updatePkField(
+                              row.overrideKey,
+                              'palletQtyOverride',
+                              e.target.value,
+                            )
+                          }
+                          title={
+                            row.isQtyOverridden
+                              ? `Đã sửa tay (tự động: ${row.originalPalletQty})`
+                              : 'Có thể sửa tay số lượng pallet nếu cần'
+                          }
+                        />
+                      ) : (
+                        <strong>{fmtNum(row.palletQty)}</strong>
+                      )}
                     </td>
                     <td className="num">{fmtNum(row.emptyBoxes)}</td>
                     <td className="num">{fmtNum(row.filledBoxes)}</td>
@@ -1354,233 +1316,22 @@ export function OrderPackingPage({ store, showToast }) {
                       <strong>{fmtNum(row.totalBoxes)}</strong>
                     </td>
 
-                    {showCheckCols && (
-                      <>
-                        <td>
-                          <input
-                            type="text"
-                            className="op-inline-input"
-                            value={row.weight || ''}
-                            placeholder="kg"
-                            onChange={(e) =>
-                              store.updatePkField(row.overrideKey, 'weight', e.target.value)
-                            }
-                          />
-                        </td>
-                        <td>
-                          <input
-                            type="text"
-                            className="op-inline-input is-wide"
-                            value={row.palletId || ''}
-                            placeholder="ID..."
-                            onChange={(e) =>
-                              store.updatePkField(row.overrideKey, 'palletId', e.target.value)
-                            }
-                          />
-                        </td>
-                        <td className="ctr">
-                          <VxButton
-                            value={row.checkOverpack1}
-                            onClick={() =>
-                              store.updatePkField(
-                                row.overrideKey,
-                                'checkOverpack1',
-                                cycleVX(row.checkOverpack1),
-                              )
-                            }
-                          />
-                        </td>
-                        <td className="ctr">
-                          <VxButton
-                            value={row.checkPackingList1}
-                            onClick={() =>
-                              store.updatePkField(
-                                row.overrideKey,
-                                'checkPackingList1',
-                                cycleVX(row.checkPackingList1),
-                              )
-                            }
-                          />
-                        </td>
-                        <td className="ctr">
-                          <VxButton
-                            value={row.checkAddressImei1}
-                            onClick={() =>
-                              store.updatePkField(
-                                row.overrideKey,
-                                'checkAddressImei1',
-                                cycleVX(row.checkAddressImei1),
-                              )
-                            }
-                          />
-                        </td>
-                        <td className="ctr">
-                          <VxButton
-                            value={row.checkQtyMatch1}
-                            onClick={() =>
-                              store.updatePkField(
-                                row.overrideKey,
-                                'checkQtyMatch1',
-                                cycleVX(row.checkQtyMatch1),
-                              )
-                            }
-                          />
-                        </td>
-                        <td>
-                          <input
-                            type="text"
-                            className="op-inline-input"
-                            value={row.height1 || ''}
-                            placeholder="cm"
-                            onChange={(e) =>
-                              store.updatePkField(row.overrideKey, 'height1', e.target.value)
-                            }
-                          />
-                        </td>
-                        <td>
-                          <input
-                            type="text"
-                            className="op-inline-input"
-                            value={row.length1 || ''}
-                            placeholder="cm"
-                            onChange={(e) =>
-                              store.updatePkField(row.overrideKey, 'length1', e.target.value)
-                            }
-                          />
-                        </td>
-                        <td>
-                          <input
-                            type="text"
-                            className="op-inline-input"
-                            value={row.width1 || ''}
-                            placeholder="cm"
-                            onChange={(e) =>
-                              store.updatePkField(row.overrideKey, 'width1', e.target.value)
-                            }
-                          />
-                        </td>
-                        <td className="ctr">
-                          <VxButton
-                            value={row.printLabel}
-                            onClick={() =>
-                              store.updatePkField(
-                                row.overrideKey,
-                                'printLabel',
-                                cycleVX(row.printLabel),
-                              )
-                            }
-                          />
-                        </td>
-                        <td className="ctr">
-                          <VxButton
-                            value={row.pasteLabel}
-                            onClick={() =>
-                              store.updatePkField(
-                                row.overrideKey,
-                                'pasteLabel',
-                                cycleVX(row.pasteLabel),
-                              )
-                            }
-                          />
-                        </td>
-                        <td className="ctr">
-                          <VxButton
-                            value={row.checkOverpack2}
-                            onClick={() =>
-                              store.updatePkField(
-                                row.overrideKey,
-                                'checkOverpack2',
-                                cycleVX(row.checkOverpack2),
-                              )
-                            }
-                          />
-                        </td>
-                        <td className="ctr">
-                          <VxButton
-                            value={row.checkPackingList2}
-                            onClick={() =>
-                              store.updatePkField(
-                                row.overrideKey,
-                                'checkPackingList2',
-                                cycleVX(row.checkPackingList2),
-                              )
-                            }
-                          />
-                        </td>
-                        <td className="ctr">
-                          <VxButton
-                            value={row.checkAddressImei2}
-                            onClick={() =>
-                              store.updatePkField(
-                                row.overrideKey,
-                                'checkAddressImei2',
-                                cycleVX(row.checkAddressImei2),
-                              )
-                            }
-                          />
-                        </td>
-                        <td className="ctr">
-                          <VxButton
-                            value={row.checkQtyMatch2}
-                            onClick={() =>
-                              store.updatePkField(
-                                row.overrideKey,
-                                'checkQtyMatch2',
-                                cycleVX(row.checkQtyMatch2),
-                              )
-                            }
-                          />
-                        </td>
-                        <td>
-                          <input
-                            type="text"
-                            className="op-inline-input"
-                            value={row.height2 || ''}
-                            placeholder="cm"
-                            onChange={(e) =>
-                              store.updatePkField(row.overrideKey, 'height2', e.target.value)
-                            }
-                          />
-                        </td>
-                        <td>
-                          <input
-                            type="text"
-                            className="op-inline-input"
-                            value={row.length2 || ''}
-                            placeholder="cm"
-                            onChange={(e) =>
-                              store.updatePkField(row.overrideKey, 'length2', e.target.value)
-                            }
-                          />
-                        </td>
-                        <td>
-                          <input
-                            type="text"
-                            className="op-inline-input"
-                            value={row.width2 || ''}
-                            placeholder="cm"
-                            onChange={(e) =>
-                              store.updatePkField(row.overrideKey, 'width2', e.target.value)
-                            }
-                          />
-                        </td>
-                      </>
+                    {canEdit && (
+                      <td className="ctr">
+                        {row.isQtyOverridden ? (
+                          <button
+                            type="button"
+                            className="op-row-btn"
+                            title={`Khôi phục SL tự động (${row.originalPalletQty})`}
+                            onClick={() => store.resetPkOverride(row.overrideKey)}
+                          >
+                            <RotateCcw size={13} />
+                          </button>
+                        ) : (
+                          <span style={{ color: 'var(--text-light)' }}>—</span>
+                        )}
+                      </td>
                     )}
-
-                    <td className="ctr">
-                      {row.isQtyOverridden ? (
-                        <button
-                          type="button"
-                          className="op-row-btn"
-                          title={`Khôi phục SL tự động (${row.originalPalletQty})`}
-                          onClick={() => store.resetPkOverride(row.overrideKey)}
-                        >
-                          <RotateCcw size={13} />
-                        </button>
-                      ) : (
-                        <span style={{ color: 'var(--text-light)' }}>—</span>
-                      )}
-                    </td>
                   </tr>
                   );
                 })}
@@ -1682,19 +1433,21 @@ export function OrderPackingPage({ store, showToast }) {
                 />
               </div>
             </div>
-            <div className="op-toolbar-right">
-              <button
-                type="button"
-                className="btn btn-sm btn-primary"
-                onClick={() => {
-                  setA1Form(EMPTY_A1_FORM);
-                  setA1ModalOpen(true);
-                }}
-              >
-                <Plus size={14} />
-                Thêm SKU
-              </button>
-            </div>
+            {canEdit && (
+              <div className="op-toolbar-right">
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  onClick={() => {
+                    setA1Form(EMPTY_A1_FORM);
+                    setA1ModalOpen(true);
+                  }}
+                >
+                  <Plus size={14} />
+                  Thêm SKU
+                </button>
+              </div>
+            )}
           </div>
 
           {store.a1Rows.length === 0 ? (
@@ -1720,7 +1473,7 @@ export function OrderPackingPage({ store, showToast }) {
                       <th>Pallet size</th>
                       <th>Box size</th>
                       <th>Thùng trống</th>
-                      <th>Sửa</th>
+                      {canEdit && <th>Sửa</th>}
                     </tr>
                   </thead>
                   <tbody>
@@ -1749,27 +1502,29 @@ export function OrderPackingPage({ store, showToast }) {
                           <td>{row.palletSize || '-'}</td>
                           <td>{row.boxSize || '-'}</td>
                           <td>{row.emptyBoxDim || '-'}</td>
-                          <td className="ctr">
-                            <button
-                              type="button"
-                              className="op-row-btn"
-                              title="Sửa SKU"
-                              onClick={() => {
-                                setA1Form({ ...EMPTY_A1_FORM, ...row });
-                                setA1ModalOpen(true);
-                              }}
-                            >
-                              <Pencil size={13} />
-                            </button>
-                            <button
-                              type="button"
-                              className="op-row-btn is-danger"
-                              title="Xóa SKU"
-                              onClick={() => store.deleteA1Row(row.id)}
-                            >
-                              <Trash2 size={13} />
-                            </button>
-                          </td>
+                          {canEdit && (
+                            <td className="ctr">
+                              <button
+                                type="button"
+                                className="op-row-btn"
+                                title="Sửa SKU"
+                                onClick={() => {
+                                  setA1Form({ ...EMPTY_A1_FORM, ...row });
+                                  setA1ModalOpen(true);
+                                }}
+                              >
+                                <Pencil size={13} />
+                              </button>
+                              <button
+                                type="button"
+                                className="op-row-btn is-danger"
+                                title="Xóa SKU"
+                                onClick={() => store.deleteA1Row(row.id)}
+                              >
+                                <Trash2 size={13} />
+                              </button>
+                            </td>
+                          )}
                         </tr>
                       );
                     })}
@@ -2291,6 +2046,7 @@ export function OrderPackingPage({ store, showToast }) {
         existingPlanRows={store.planRows}
         isLiveDb={store.isLiveDb}
         isAppending={store.isAppending}
+        canEdit={canEdit}
         columnMapping={store.columnMapping}
         columnMappingMeta={store.columnMappingMeta}
         isSavingMapping={store.isSavingMapping}

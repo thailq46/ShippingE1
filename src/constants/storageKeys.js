@@ -16,6 +16,9 @@ export const STORAGE_KEYS = {
   ORDER_PACKING_STATE: 'deliveryHub.orderPacking.state.v1',
   ORDER_PACKING_SYNC_CONFIG: 'deliveryHub.orderPacking.syncConfig.v1',
   ORDER_PACKING_COLUMN_MAPPING: 'deliveryHub.orderPacking.columnMapping.v1',
+
+  // Auth JWT session
+  AUTH_SESSION: 'deliveryHub.auth.session.v1',
 };
 
 export const DEFAULT_SHIPMENT_COLUMN_CONFIG = {

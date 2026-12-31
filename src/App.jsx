@@ -2,10 +2,12 @@ import {useRef, useState} from 'react';
 import {Toast} from './components/common/Toast';
 import {Header} from './components/layout/Header';
 import {Sidebar} from './components/layout/Sidebar';
+import {LoginModal} from './components/modals/LoginModal';
 import {PageSetupModal} from './components/modals/PageSetupModal';
 import {ShipmentConfigModal} from './components/modals/ShipmentConfigModal';
 import {SignatureModal} from './components/modals/SignatureModal';
 import {TemplateModal} from './components/modals/TemplateModal';
+import {useAuth} from './hooks/useAuth';
 import {useDeliveryStore} from './hooks/useDeliveryStore';
 import {useOrderPackingStore} from './hooks/useOrderPackingStore';
 import {useSidebar} from './hooks/useSidebar';
@@ -24,6 +26,7 @@ export default function App() {
   const [signatureTripId, setSignatureTripId] = useState(null);
   const [defaultSignatureModalOpen, setDefaultSignatureModalOpen] =
     useState(false);
+  const [loginModalOpen, setLoginModalOpen] = useState(false);
 
   const truckInputRef = useRef(null);
   const shipmentInputRef = useRef(null);
@@ -31,9 +34,10 @@ export default function App() {
   const {isDark, toggleTheme} = useTheme();
   const sidebar = useSidebar();
   const toast = useToast();
+  const auth = useAuth(toast.showToast);
   const templateManager = useTemplateManager(toast.showToast);
   const store = useDeliveryStore(toast.showToast, templateManager);
-  const orderPackingStore = useOrderPackingStore(toast.showToast);
+  const orderPackingStore = useOrderPackingStore(toast.showToast, auth);
 
   const navigate = (view) => {
     const allowed = ['dashboard', 'delivery', 'orderPacking'];
@@ -114,6 +118,8 @@ export default function App() {
         onToggleTheme={toggleTheme}
         onOpenTemplates={() => setTemplateModalOpen(true)}
         onOpenConfig={() => setConfigModalOpen(true)}
+        auth={auth}
+        onOpenLogin={() => setLoginModalOpen(true)}
       />
 
       <main className="app-main">
@@ -131,6 +137,8 @@ export default function App() {
         ) : activeView === 'orderPacking' ? (
           <OrderPackingPage
             store={orderPackingStore}
+            auth={auth}
+            onOpenLogin={() => setLoginModalOpen(true)}
             showToast={toast.showToast}
           />
         ) : (
@@ -211,6 +219,13 @@ export default function App() {
           }
         }}
         onError={toast.showToast}
+      />
+
+      <LoginModal
+        open={loginModalOpen}
+        auth={auth}
+        onClose={() => setLoginModalOpen(false)}
+        showToast={toast.showToast}
       />
 
       <Toast message={toast.message} visible={toast.visible} />

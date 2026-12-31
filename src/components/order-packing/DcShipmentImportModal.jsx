@@ -55,6 +55,7 @@ export function DcShipmentImportModal({
   existingPlanRows,
   isLiveDb,
   isAppending,
+  canEdit = false,
   columnMapping,
   columnMappingMeta,
   isSavingMapping,
@@ -524,21 +525,23 @@ export function DcShipmentImportModal({
                   ? 'Lưu Local'
                   : 'Mặc định'}
             </span>
-            <button
-              type="button"
-              className="btn btn-sm op-dc-map-toggle-btn"
-              onClick={() => {
-                if (!mappingOpen) setDraftMapping(activeMapping);
-                setMappingOpen((v) => !v);
-              }}
-            >
-              <SlidersHorizontal size={12} />
-              {mappingOpen ? 'Đóng cấu hình' : 'Tùy chỉnh cột'}
-            </button>
+            {canEdit && (
+              <button
+                type="button"
+                className="btn btn-sm op-dc-map-toggle-btn"
+                onClick={() => {
+                  if (!mappingOpen) setDraftMapping(activeMapping);
+                  setMappingOpen((v) => !v);
+                }}
+              >
+                <SlidersHorizontal size={12} />
+                {mappingOpen ? 'Đóng cấu hình' : 'Tùy chỉnh cột'}
+              </button>
+            )}
           </div>
         </div>
 
-        {mappingOpen && (
+        {canEdit && mappingOpen && (
           <div className="op-dc-mapping-editor">
             <div className="op-dc-mapping-editor-desc">
               Nhập các tên cột khả dĩ trong file DC (cách nhau bởi dấu phẩy{' '}

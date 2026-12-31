@@ -26,7 +26,9 @@
 
 const SHEET_FAMILIES = 'Template_Families';
 const SHEET_VERSIONS = 'Template_Versions';
+const SHEET_USERS = 'Users';
 const MAX_CELL_CHARS = 50000;
+const JWT_TTL_SECONDS = 600; // Hết hạn sau 10 phút
 
 const FAMILY_HEADERS = [
   'family_id',
@@ -47,6 +49,18 @@ const VERSION_HEADERS = [
   'raw_file_url',
   'created_by',
   'created_at',
+];
+
+const USER_HEADERS = [
+  'user_id',
+  'username',
+  'password_hash',
+  'display_name',
+  'role',
+  'status',
+  'created_at',
+  'updated_at',
+  'last_login_at',
 ];
 
 function jsonResponse(payload) {
@@ -85,7 +99,230 @@ function ensureDatabase() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const familiesSheet = ensureSheet(ss, SHEET_FAMILIES, FAMILY_HEADERS);
   const versionsSheet = ensureSheet(ss, SHEET_VERSIONS, VERSION_HEADERS);
-  return {ss, familiesSheet, versionsSheet};
+  const usersSheet = ensureSheet(ss, SHEET_USERS, USER_HEADERS);
+  return {ss, familiesSheet, versionsSheet, usersSheet};
+}
+
+// ======================= JWT HS256 & USER AUTH =======================
+function getOrCreateJwtSecret() {
+  const props = PropertiesService.getScriptProperties();
+  let secret = (props.getProperty('JWT_SECRET') || '').trim();
+  if (!secret) {
+    // Tự sinh secret ngẫu nhiên lần đầu (nếu dùng OrderPacking.gs ở project riêng,
+    // hãy copy giá trị JWT_SECRET này từ Script Properties sang OrderPacking.gs).
+    secret =
+      Utilities.getUuid().replace(/-/g, '') +
+      Utilities.getUuid().replace(/-/g, '');
+    props.setProperty('JWT_SECRET', secret);
+  }
+  return secret;
+}
+
+function bytesToHex(bytes) {
+  return bytes
+    .map(function (b) {
+      const v = b < 0 ? b + 256 : b;
+      return ('0' + v.toString(16)).slice(-2);
+    })
+    .join('');
+}
+
+function base64UrlEncodeBytes(bytes) {
+  return Utilities.base64EncodeWebSafe(bytes).replace(/=+$/g, '');
+}
+
+function base64UrlEncodeString(str) {
+  const bytes = Utilities.newBlob(String(str), 'application/json').getBytes();
+  return base64UrlEncodeBytes(bytes);
+}
+
+function base64UrlDecodeString(b64url) {
+  let s = String(b64url || '')
+    .replace(/-/g, '+')
+    .replace(/_/g, '/');
+  while (s.length % 4 !== 0) s += '=';
+  return Utilities.newBlob(Utilities.base64Decode(s)).getDataAsString('UTF-8');
+}
+
+function constantTimeEqual(a, b) {
+  const sa = String(a || '');
+  const sb = String(b || '');
+  if (sa.length !== sb.length) return false;
+  let diff = 0;
+  for (let i = 0; i < sa.length; i++) {
+    diff |= sa.charCodeAt(i) ^ sb.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+function sha256Hex(text) {
+  const digest = Utilities.computeDigest(
+    Utilities.DigestAlgorithm.SHA_256,
+    String(text),
+    Utilities.Charset.UTF_8,
+  );
+  return bytesToHex(digest);
+}
+
+function hashPassword(password, salt) {
+  const s = salt || Utilities.getUuid().replace(/-/g, '').slice(0, 16);
+  const hash = sha256Hex(s + ':' + String(password));
+  return s + ':' + hash;
+}
+
+function verifyPassword(password, storedHash) {
+  const raw = String(storedHash || '');
+  const parts = raw.split(':');
+  if (parts.length !== 2 || !parts[0] || !parts[1]) return false;
+  const computed = sha256Hex(parts[0] + ':' + String(password));
+  return constantTimeEqual(computed, parts[1]);
+}
+
+function signJwt(payload, secret) {
+  const headerB64 = base64UrlEncodeString(
+    JSON.stringify({alg: 'HS256', typ: 'JWT'}),
+  );
+  const payloadB64 = base64UrlEncodeString(JSON.stringify(payload));
+  const signingInput = headerB64 + '.' + payloadB64;
+  const sigBytes = Utilities.computeHmacSha256Signature(signingInput, secret);
+  return signingInput + '.' + base64UrlEncodeBytes(sigBytes);
+}
+
+function verifyJwt(token, secret) {
+  const raw = String(token || '').trim();
+  if (!raw) return {ok: false, error: 'AUTH_REQUIRED'};
+  const parts = raw.split('.');
+  if (parts.length !== 3) return {ok: false, error: 'TOKEN_INVALID'};
+
+  try {
+    const header = JSON.parse(base64UrlDecodeString(parts[0]));
+    if (!header || header.alg !== 'HS256') {
+      return {ok: false, error: 'TOKEN_INVALID'};
+    }
+    const signingInput = parts[0] + '.' + parts[1];
+    const expectedSig = base64UrlEncodeBytes(
+      Utilities.computeHmacSha256Signature(signingInput, secret),
+    );
+    if (!constantTimeEqual(expectedSig, parts[2])) {
+      return {ok: false, error: 'TOKEN_INVALID'};
+    }
+
+    const payload = JSON.parse(base64UrlDecodeString(parts[1]));
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (!payload || !payload.exp || nowSec >= Number(payload.exp)) {
+      return {ok: false, error: 'TOKEN_EXPIRED'};
+    }
+    return {ok: true, payload: payload};
+  } catch (err) {
+    return {ok: false, error: 'TOKEN_INVALID'};
+  }
+}
+
+function serializeUserPublic(row) {
+  return {
+    userId: String(row.user_id || ''),
+    username: String(row.username || ''),
+    displayName: String(row.display_name || row.username || ''),
+    role: String(row.role || 'user').toLowerCase(),
+    status: String(row.status || 'active').toLowerCase(),
+    createdAt: toIsoOrString(row.created_at),
+    updatedAt: toIsoOrString(row.updated_at),
+    lastLoginAt: toIsoOrString(row.last_login_at),
+  };
+}
+
+function findUserByUsername(usersSheet, username) {
+  const target = String(username || '')
+    .trim()
+    .toLowerCase();
+  if (!target) return null;
+  const rows = readRowsAsObjects(usersSheet, USER_HEADERS);
+  return (
+    rows.find(function (u) {
+      return (
+        String(u.username || '')
+          .trim()
+          .toLowerCase() === target
+      );
+    }) || null
+  );
+}
+
+/**
+ * Chạy 1 lần trực tiếp trong trình soạn thảo Apps Script để tạo tab Users + tài khoản admin đầu tiên.
+ * Lưu ý: Sau khi đăng nhập lần đầu, hãy đổi mật khẩu ngay trong giao diện web!
+ */
+function setupInitialAdmin() {
+  const {usersSheet} = ensureDatabase();
+  const secret = getOrCreateJwtSecret();
+  const defaultUsername = 'v1584553';
+  const existing = findUserByUsername(usersSheet, defaultUsername);
+  if (existing) {
+    Logger.log(
+      'Tài khoản admin ' +
+        defaultUsername.toUpperCase() +
+        ' đã tồn tại. JWT_SECRET dài: ' +
+        secret.length +
+        ' ký tự.',
+    );
+    return;
+  }
+  const nowIso = new Date().toISOString();
+  usersSheet.appendRow([
+    'usr_' + Utilities.getUuid().slice(0, 8),
+    defaultUsername,
+    hashPassword('Bacninh2026@'),
+    'V1584553',
+    'admin',
+    'active',
+    nowIso,
+    nowIso,
+    '',
+  ]);
+  Logger.log(
+    'Đã tạo tài khoản admin V1584553. Hãy đổi mật khẩu nếu cần sau khi đăng nhập!',
+  );
+  Logger.log(
+    'Copy JWT_SECRET trong Project Settings -> Script Properties sang OrderPacking.gs nếu dùng 2 project Apps Script khác nhau.',
+  );
+}
+
+function issueTokenForUser(userRow) {
+  const secret = getOrCreateJwtSecret();
+  const nowSec = Math.floor(Date.now() / 1000);
+  const expSec = nowSec + JWT_TTL_SECONDS;
+  const pub = serializeUserPublic(userRow);
+  const payload = {
+    sub: pub.userId,
+    username: pub.username,
+    displayName: pub.displayName,
+    role: pub.role,
+    iat: nowSec,
+    exp: expSec,
+  };
+  return {
+    token: signJwt(payload, secret),
+    user: pub,
+    issuedAt: new Date(nowSec * 1000).toISOString(),
+    expiresAt: new Date(expSec * 1000).toISOString(),
+    expiresInSec: JWT_TTL_SECONDS,
+  };
+}
+
+function authenticateRequestToken(usersSheet, token, requireAdmin) {
+  const secret = getOrCreateJwtSecret();
+  const verified = verifyJwt(token, secret);
+  if (!verified.ok) return verified;
+
+  const user = findUserByUsername(usersSheet, verified.payload.username);
+  if (!user || String(user.status || '').toLowerCase() !== 'active') {
+    return {ok: false, error: 'USER_DISABLED_OR_NOT_FOUND'};
+  }
+  const pub = serializeUserPublic(user);
+  if (requireAdmin && pub.role !== 'admin') {
+    return {ok: false, error: 'FORBIDDEN_ADMIN_ONLY'};
+  }
+  return {ok: true, payload: verified.payload, user: pub};
 }
 
 function readRowsAsObjects(sheet, headers) {
@@ -199,7 +436,34 @@ function doGet(e) {
     }
 
     const action = String(params.action || 'ping');
-    const {ss, familiesSheet, versionsSheet} = ensureDatabase();
+    const {ss, familiesSheet, versionsSheet, usersSheet} = ensureDatabase();
+
+    if (action === 'verifyToken') {
+      const auth = authenticateRequestToken(usersSheet, params.token, false);
+      if (!auth.ok) {
+        return jsonResponse({ok: false, error: auth.error});
+      }
+      const expMs = Number(auth.payload.exp) * 1000;
+      return jsonResponse({
+        ok: true,
+        data: {
+          user: auth.user,
+          expiresAt: new Date(expMs).toISOString(),
+          expiresInSec: Math.max(0, Math.floor((expMs - Date.now()) / 1000)),
+        },
+      });
+    }
+
+    if (action === 'listUsers') {
+      const auth = authenticateRequestToken(usersSheet, params.token, true);
+      if (!auth.ok) {
+        return jsonResponse({ok: false, error: auth.error});
+      }
+      const users = readRowsAsObjects(usersSheet, USER_HEADERS).map(
+        serializeUserPublic,
+      );
+      return jsonResponse({ok: true, data: {users: users}});
+    }
 
     if (action === 'ping') {
       return jsonResponse({
@@ -209,6 +473,7 @@ function doGet(e) {
           serverTime: new Date().toISOString(),
           familiesCount: Math.max(0, familiesSheet.getLastRow() - 1),
           versionsCount: Math.max(0, versionsSheet.getLastRow() - 1),
+          usersCount: Math.max(0, usersSheet.getLastRow() - 1),
         },
       });
     }
@@ -268,8 +533,127 @@ function doPost(e) {
     lockAcquired = true;
 
     const action = String(body.action || '');
-    const {familiesSheet, versionsSheet} = ensureDatabase();
+    const {familiesSheet, versionsSheet, usersSheet} = ensureDatabase();
     const nowIso = new Date().toISOString();
+
+    if (action === 'login') {
+      const username = String(body.username || '')
+        .trim()
+        .toLowerCase();
+      const password = String(body.password || '');
+      if (!username || !password) {
+        return jsonResponse({ok: false, error: 'MISSING_CREDENTIALS'});
+      }
+      const user = findUserByUsername(usersSheet, username);
+      if (!user || !verifyPassword(password, user.password_hash)) {
+        return jsonResponse({ok: false, error: 'INVALID_CREDENTIALS'});
+      }
+      if (String(user.status || 'active').toLowerCase() !== 'active') {
+        return jsonResponse({ok: false, error: 'USER_DISABLED'});
+      }
+      usersSheet.getRange(user._rowNumber, 9).setValue(nowIso);
+      return jsonResponse({ok: true, data: issueTokenForUser(user)});
+    }
+
+    if (action === 'changePassword') {
+      const auth = authenticateRequestToken(usersSheet, body.token, false);
+      if (!auth.ok) {
+        return jsonResponse({ok: false, error: auth.error});
+      }
+      const oldPassword = String(body.oldPassword || '');
+      const newPassword = String(body.newPassword || '');
+      if (!oldPassword || newPassword.length < 6) {
+        return jsonResponse({ok: false, error: 'INVALID_NEW_PASSWORD'});
+      }
+      const user = findUserByUsername(usersSheet, auth.user.username);
+      if (!user || !verifyPassword(oldPassword, user.password_hash)) {
+        return jsonResponse({ok: false, error: 'WRONG_OLD_PASSWORD'});
+      }
+      usersSheet
+        .getRange(user._rowNumber, 3)
+        .setValue(hashPassword(newPassword));
+      usersSheet.getRange(user._rowNumber, 8).setValue(nowIso);
+      return jsonResponse({ok: true, data: {updatedAt: nowIso}});
+    }
+
+    if (action === 'createUser') {
+      const auth = authenticateRequestToken(usersSheet, body.token, true);
+      if (!auth.ok) {
+        return jsonResponse({ok: false, error: auth.error});
+      }
+      const username = String(body.username || '')
+        .trim()
+        .toLowerCase();
+      const password = String(body.password || '');
+      const displayName = String(body.displayName || username).trim();
+      const role =
+        String(body.role || 'user').toLowerCase() === 'admin'
+          ? 'admin'
+          : 'user';
+      if (!username || !/^[a-z0-9._-]{3,32}$/.test(username)) {
+        return jsonResponse({ok: false, error: 'INVALID_USERNAME'});
+      }
+      if (password.length < 6) {
+        return jsonResponse({ok: false, error: 'INVALID_NEW_PASSWORD'});
+      }
+      if (findUserByUsername(usersSheet, username)) {
+        return jsonResponse({ok: false, error: 'USERNAME_EXISTS'});
+      }
+      const newRow = [
+        'usr_' + Utilities.getUuid().slice(0, 8),
+        username,
+        hashPassword(password),
+        displayName,
+        role,
+        'active',
+        nowIso,
+        nowIso,
+        '',
+      ];
+      usersSheet.appendRow(newRow);
+      return jsonResponse({
+        ok: true,
+        data: {
+          user: {
+            userId: newRow[0],
+            username: newRow[1],
+            displayName: newRow[3],
+            role: newRow[4],
+            status: newRow[5],
+            createdAt: nowIso,
+            updatedAt: nowIso,
+            lastLoginAt: '',
+          },
+        },
+      });
+    }
+
+    if (action === 'updateUserStatus') {
+      const auth = authenticateRequestToken(usersSheet, body.token, true);
+      if (!auth.ok) {
+        return jsonResponse({ok: false, error: auth.error});
+      }
+      const targetUsername = String(body.username || '')
+        .trim()
+        .toLowerCase();
+      const nextStatus =
+        String(body.status || '').toLowerCase() === 'disabled'
+          ? 'disabled'
+          : 'active';
+      const target = findUserByUsername(usersSheet, targetUsername);
+      if (!target) {
+        return jsonResponse({ok: false, error: 'USER_NOT_FOUND'});
+      }
+      if (targetUsername === auth.user.username && nextStatus === 'disabled') {
+        return jsonResponse({ok: false, error: 'CANNOT_DISABLE_SELF'});
+      }
+      usersSheet.getRange(target._rowNumber, 6).setValue(nextStatus);
+      usersSheet.getRange(target._rowNumber, 8).setValue(nowIso);
+      return jsonResponse({
+        ok: true,
+        data: {username: targetUsername, status: nextStatus, updatedAt: nowIso},
+      });
+    }
 
     if (action === 'seedDefaults') {
       const existingFamilies = readRowsAsObjects(familiesSheet, FAMILY_HEADERS);
