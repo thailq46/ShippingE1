@@ -2128,13 +2128,17 @@ export function OrderPackingPage({ store, showToast }) {
         </div>
       </Modal>
 
-          <DcShipmentImportModal
+      <DcShipmentImportModal
         open={dcModalOpen}
         onClose={() => setDcModalOpen(false)}
         a1Rows={store.a1Rows}
         existingPlanRows={store.planRows}
         isLiveDb={store.isLiveDb}
         isAppending={store.isAppending}
+        columnMapping={store.columnMapping}
+        columnMappingMeta={store.columnMappingMeta}
+        isSavingMapping={store.isSavingMapping}
+        onSaveColumnMapping={store.saveColumnMapping}
         onCommit={store.appendFromDcShipment}
         showToast={showToast}
       />

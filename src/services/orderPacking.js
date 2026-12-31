@@ -911,18 +911,129 @@ export function getNextWeekRange(refDate = new Date()) {
   return { start: toIso(start), end: toIso(end) };
 }
 
+export const MAPPING_FIELDS = [
+  { key: 'shipDate', label: 'Ship date', required: true, defaultHint: 'Ship Date' },
+  { key: 'sku', label: 'Mã hàng', required: true, defaultHint: 'GPN' },
+  { key: 'qty', label: "Q'ty", required: true, defaultHint: 'SHIPPING QTY' },
+  { key: 'dn', label: 'DN', required: true, defaultHint: 'DN' },
+  { key: 'remark', label: 'REMARK', required: false, defaultHint: 'SW' },
+  { key: 'country', label: 'Country', required: false, defaultHint: 'Destination country' },
+  { key: 'forwarder', label: 'Fowarder', required: false, defaultHint: 'Fowarder' },
+  { key: 'ncuCu', label: 'NCU/CU', required: false, defaultHint: 'CU/NCU' },
+];
+
+export const DEFAULT_COLUMN_MAPPING = {
+  dcSource: {
+    shipDate: 'Ship Date, Pick up date, Ngày ship, Date',
+    sku: 'GPN, Mã hàng, SKU, SKU ID',
+    qty: "SHIPPING QTY, Q'ty, Total Qty, Qty",
+    dn: 'DN, DN No, DN#, Delivery Note',
+    remark: 'SW, REMARK, Note',
+    country: 'Destination country, Country, Thị trường, Market',
+    forwarder: 'Fowarder, Forwarder, Carrier',
+    ncuCu: 'CU/NCU, NCU/CU',
+  },
+  planDest: {
+    minDataRow: 3,
+    shipDate: 'D',
+    sku: 'H',
+    qty: 'I',
+    dn: 'J',
+    remark: 'K',
+    country: 'L',
+    forwarder: 'M',
+    ncuCu: 'V',
+  },
+  pkDest: {
+    sheetName: 'Check sheet PK',
+    minDataRow: 6,
+    dn: 'H',
+    palletQty: 'O',
+  },
+};
+
+export function normalizeColumnLetter(val) {
+  const cleaned = String(val ?? '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z]/g, '');
+  return /^[A-Z]{1,3}$/.test(cleaned) ? cleaned : '';
+}
+
+export function columnLetterToIndex(letter) {
+  const norm = normalizeColumnLetter(letter);
+  if (!norm) return -1;
+  let num = 0;
+  for (let i = 0; i < norm.length; i++) {
+    num = num * 26 + (norm.charCodeAt(i) - 64);
+  }
+  return num; // 1-indexed
+}
+
+export function parseAliasList(raw) {
+  if (Array.isArray(raw)) {
+    return raw.map((s) => String(s ?? '').trim()).filter(Boolean);
+  }
+  return String(raw ?? '')
+    .split(/[,;|\n]/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+export function getPrimaryAliasLabel(raw) {
+  const list = parseAliasList(raw);
+  return list[0] || '';
+}
+
+export function normalizeColumnMapping(input) {
+  const src = input && typeof input === 'object' ? input : {};
+  const dcIn = src.dcSource && typeof src.dcSource === 'object' ? src.dcSource : {};
+  const planIn = src.planDest && typeof src.planDest === 'object' ? src.planDest : {};
+  const pkIn = src.pkDest && typeof src.pkDest === 'object' ? src.pkDest : {};
+
+  const dcSource = {};
+  const planDest = {
+    minDataRow: Math.max(
+      2,
+      parseInt(planIn.minDataRow, 10) || DEFAULT_COLUMN_MAPPING.planDest.minDataRow,
+    ),
+  };
+
+  for (const field of MAPPING_FIELDS) {
+    const rawAlias = dcIn[field.key];
+    dcSource[field.key] =
+      rawAlias !== undefined && rawAlias !== null && String(rawAlias).trim() !== ''
+        ? Array.isArray(rawAlias)
+          ? rawAlias.join(', ')
+          : String(rawAlias).trim()
+        : DEFAULT_COLUMN_MAPPING.dcSource[field.key];
+
+    const col = normalizeColumnLetter(planIn[field.key]);
+    planDest[field.key] = col || DEFAULT_COLUMN_MAPPING.planDest[field.key];
+  }
+
+  const pkDest = {
+    sheetName:
+      String(pkIn.sheetName ?? '').trim() || DEFAULT_COLUMN_MAPPING.pkDest.sheetName,
+    minDataRow: Math.max(
+      2,
+      parseInt(pkIn.minDataRow, 10) || DEFAULT_COLUMN_MAPPING.pkDest.minDataRow,
+    ),
+    dn: normalizeColumnLetter(pkIn.dn) || DEFAULT_COLUMN_MAPPING.pkDest.dn,
+    palletQty:
+      normalizeColumnLetter(pkIn.palletQty) ||
+      DEFAULT_COLUMN_MAPPING.pkDest.palletQty,
+  };
+
+  return { dcSource, planDest, pkDest };
+}
+
 /**
- * Đọc file Shipment do DC gửi (.xlsm/.xlsx/.xls) theo đúng mapping vào cột vàng của Plan ship:
- *   Ship date   <- Ship Date
- *   Mã hàng     <- GPN
- *   Q'ty        <- SHIPPING QTY
- *   DN          <- DN
- *   REMARK      <- SW
- *   Country     <- Destination country
- *   Fowarder    <- Fowarder (hoặc Forwarder)
- *   NCU/CU      <- CU/NCU
+ * Đọc file Shipment do DC gửi (.xlsm/.xlsx/.xls) theo mapping linh hoạt:
+ * mặc định theo DEFAULT_COLUMN_MAPPING, có thể tùy biến & lưu trên Google Sheets (_AppConfig).
  */
-export function parseDcShipmentFile(arrayBuffer, fileName = '') {
+export function parseDcShipmentFile(arrayBuffer, fileName = '', columnMapping = null) {
+  const mapping = normalizeColumnMapping(columnMapping);
   const wb = XLSX.read(arrayBuffer, { type: 'array', cellDates: false });
   const sheetNames = wb.SheetNames || [];
   const preferredSheet =
@@ -948,13 +1059,15 @@ export function parseDcShipmentFile(arrayBuffer, fileName = '') {
       .replace(/[\u0300-\u036f]/g, '')
       .replace(/[^a-z0-9]/g, '');
 
-  const findExactOrPartial = (norms, exacts, partials = []) => {
-    for (const e of exacts) {
-      const idx = norms.findIndex((h) => h === e);
+  const findByAliases = (norms, rawAliasStr) => {
+    const aliases = parseAliasList(rawAliasStr).map(cleanNorm).filter(Boolean);
+    for (const a of aliases) {
+      const idx = norms.findIndex((h) => h === a);
       if (idx !== -1) return idx;
     }
-    for (const p of partials) {
-      const idx = norms.findIndex((h) => h && h.includes(p));
+    for (const a of aliases) {
+      if (a.length < 3) continue;
+      const idx = norms.findIndex((h) => h && h.includes(a));
       if (idx !== -1) return idx;
     }
     return -1;
@@ -964,34 +1077,17 @@ export function parseDcShipmentFile(arrayBuffer, fileName = '') {
   let cols = null;
   let bestScore = 0;
 
-  for (let i = 0; i < Math.min(grid.length, 20); i++) {
+  for (let i = 0; i < Math.min(grid.length, 25); i++) {
     const norms = (grid[i] || []).map(cleanNorm);
     const candidate = {
-      shipDate: findExactOrPartial(
-        norms,
-        ['shipdate', 'pickupdate', 'ngayship', 'date'],
-        ['shipdate', 'pickupdate'],
-      ),
-      sku: findExactOrPartial(norms, ['gpn', 'mahang', 'sku', 'skuid'], ['gpn']),
-      qty: findExactOrPartial(
-        norms,
-        ['shippingqty', 'qtysoluong', 'totalqty', 'qty'],
-        ['shippingqty'],
-      ),
-      dn: findExactOrPartial(norms, ['dn', 'dnno', 'dnn', 'deliverynote'], []),
-      sw: findExactOrPartial(norms, ['sw'], ['software']),
-      remarkFallback: findExactOrPartial(norms, ['remark', 'note'], []),
-      country: findExactOrPartial(
-        norms,
-        ['destinationcountry', 'country', 'thitruong', 'market'],
-        ['destinationcountry'],
-      ),
-      forwarder: findExactOrPartial(
-        norms,
-        ['fowarder', 'forwarder', 'carrier'],
-        ['fowarder', 'forwarder'],
-      ),
-      ncuCu: findExactOrPartial(norms, ['cuncu', 'ncucu'], ['cuncu', 'ncucu']),
+      shipDate: findByAliases(norms, mapping.dcSource.shipDate),
+      sku: findByAliases(norms, mapping.dcSource.sku),
+      qty: findByAliases(norms, mapping.dcSource.qty),
+      dn: findByAliases(norms, mapping.dcSource.dn),
+      remark: findByAliases(norms, mapping.dcSource.remark),
+      country: findByAliases(norms, mapping.dcSource.country),
+      forwarder: findByAliases(norms, mapping.dcSource.forwarder),
+      ncuCu: findByAliases(norms, mapping.dcSource.ncuCu),
     };
 
     const score =
@@ -999,12 +1095,12 @@ export function parseDcShipmentFile(arrayBuffer, fileName = '') {
       (candidate.qty !== -1 ? 4 : 0) +
       (candidate.shipDate !== -1 ? 3 : 0) +
       (candidate.dn !== -1 ? 2 : 0) +
-      (candidate.sw !== -1 ? 2 : 0) +
+      (candidate.remark !== -1 ? 2 : 0) +
       (candidate.country !== -1 ? 1 : 0) +
       (candidate.forwarder !== -1 ? 1 : 0) +
       (candidate.ncuCu !== -1 ? 1 : 0);
 
-    if (score > bestScore && score >= 8) {
+    if (score > bestScore && score >= 6) {
       bestScore = score;
       headerIdx = i;
       cols = candidate;
@@ -1013,11 +1109,29 @@ export function parseDcShipmentFile(arrayBuffer, fileName = '') {
 
   if (headerIdx === -1 || !cols) {
     throw new Error(
-      `Không nhận diện được dòng tiêu đề cột DC Shipment (cần GPN, SHIPPING QTY, Ship Date) trong sheet "${preferredSheet}".`,
+      `Không nhận diện được dòng tiêu đề cột DC Shipment (đang tìm: ${getPrimaryAliasLabel(mapping.dcSource.sku)}, ${getPrimaryAliasLabel(mapping.dcSource.qty)}, ${getPrimaryAliasLabel(mapping.dcSource.shipDate)}) trong sheet "${preferredSheet}". Hãy bấm "Tùy chỉnh cột" để cập nhật mapping.`,
     );
   }
 
-  const remarkCol = cols.sw !== -1 ? cols.sw : cols.remarkFallback;
+  const headerCells = grid[headerIdx] || [];
+  const detectedHeaders = headerCells
+    .map((raw, idx) => ({
+      col: XLSX.utils.encode_col(idx),
+      label: String(raw ?? '').replace(/\r?\n/g, ' ').trim(),
+    }))
+    .filter((h) => h.label.length > 0);
+
+  const mappedHeaders = {};
+  const mappedColumns = {};
+  for (const field of MAPPING_FIELDS) {
+    const idx = cols[field.key];
+    mappedColumns[field.key] = idx >= 0 ? XLSX.utils.encode_col(idx) : '';
+    mappedHeaders[field.key] =
+      idx >= 0
+        ? String(headerCells[idx] ?? '').replace(/\r?\n/g, ' ').trim()
+        : '';
+  }
+
   const rows = [];
   const dateMap = new Map();
 
@@ -1038,7 +1152,7 @@ export function parseDcShipmentFile(arrayBuffer, fileName = '') {
     const dn = dnRaw === 0 || dnRaw === '0' ? '' : normalizeText(dnRaw);
 
     const remarkRaw =
-      remarkCol !== -1 ? unwrapCellValue(line[remarkCol]) : '';
+      cols.remark !== -1 ? unwrapCellValue(line[cols.remark]) : '';
     const remark = remarkRaw === 0 || remarkRaw === '0' ? '' : normalizeText(remarkRaw);
 
     const countryRaw =
@@ -1101,19 +1215,11 @@ export function parseDcShipmentFile(arrayBuffer, fileName = '') {
     fileName,
     sheetName: preferredSheet,
     headerRow: headerIdx + 1,
-    usedSwColumn: cols.sw !== -1,
     rows,
     dateSummaries,
-    mappedColumns: {
-      shipDate: cols.shipDate >= 0 ? XLSX.utils.encode_col(cols.shipDate) : '',
-      sku: cols.sku >= 0 ? XLSX.utils.encode_col(cols.sku) : '',
-      qty: cols.qty >= 0 ? XLSX.utils.encode_col(cols.qty) : '',
-      dn: cols.dn >= 0 ? XLSX.utils.encode_col(cols.dn) : '',
-      remark: remarkCol >= 0 ? XLSX.utils.encode_col(remarkCol) : '',
-      country: cols.country >= 0 ? XLSX.utils.encode_col(cols.country) : '',
-      forwarder: cols.forwarder >= 0 ? XLSX.utils.encode_col(cols.forwarder) : '',
-      ncuCu: cols.ncuCu >= 0 ? XLSX.utils.encode_col(cols.ncuCu) : '',
-    },
+    detectedHeaders,
+    mappedColumns,
+    mappedHeaders,
   };
 }
 

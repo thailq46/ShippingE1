@@ -2,20 +2,29 @@ import {
   AlertTriangle,
   Calendar,
   CheckCircle2,
+  Database,
   FileSpreadsheet,
   Info,
   Layers,
   Loader2,
+  RotateCcw,
+  Save,
+  SlidersHorizontal,
   Upload,
   X,
 } from 'lucide-react';
-import {useMemo, useRef, useState} from 'react';
+import {useEffect, useMemo, useRef, useState} from 'react';
 import {
   buildA1Map,
   computePlanShipRow,
+  DEFAULT_COLUMN_MAPPING,
   formatDisplayDate,
   getExcelWeekNum,
   getNextWeekRange,
+  getPrimaryAliasLabel,
+  MAPPING_FIELDS,
+  normalizeColumnLetter,
+  normalizeColumnMapping,
   parseDcShipmentFile,
   splitQtyIntoPallets,
 } from '../../services/orderPacking';
@@ -46,10 +55,15 @@ export function DcShipmentImportModal({
   existingPlanRows,
   isLiveDb,
   isAppending,
+  columnMapping,
+  columnMappingMeta,
+  isSavingMapping,
+  onSaveColumnMapping,
   onCommit,
   showToast,
 }) {
   const fileRef = useRef(null);
+  const rawFilesRef = useRef([]); // lưu mảng { name, buffer } để re-parse khi đổi mapping
   const [parsing, setParsing] = useState(false);
   const [loadedFiles, setLoadedFiles] = useState([]); // array of parseDcShipmentFile results
   const [selectedDates, setSelectedDates] = useState([]);
@@ -58,6 +72,17 @@ export function DcShipmentImportModal({
   const [skipMissingDn, setSkipMissingDn] = useState(false);
   const [openHelpKey, setOpenHelpKey] = useState(null); // 'dup' | 'missingDn' | null
   const [dragOver, setDragOver] = useState(false);
+
+  const activeMapping = useMemo(
+    () => normalizeColumnMapping(columnMapping || DEFAULT_COLUMN_MAPPING),
+    [columnMapping],
+  );
+  const [mappingOpen, setMappingOpen] = useState(false);
+  const [draftMapping, setDraftMapping] = useState(() => activeMapping);
+
+  useEffect(() => {
+    setDraftMapping(activeMapping);
+  }, [activeMapping]);
 
   const todayIso = useMemo(() => getTodayIso(), []);
   const nextWeek = useMemo(() => getNextWeekRange(new Date()), []);
@@ -117,53 +142,167 @@ export function DcShipmentImportModal({
     [dateSummaries],
   );
 
+  const runParseBuffers = (entries, mappingToUse) => {
+    const results = [];
+    for (const entry of entries) {
+      const parsed = parseDcShipmentFile(entry.buffer, entry.name, mappingToUse);
+      results.push(parsed);
+    }
+    setLoadedFiles(results);
+
+    const allDates = [
+      ...new Set(
+        results
+          .flatMap((f) => f.dateSummaries.map((d) => d.date))
+          .filter(Boolean),
+      ),
+    ].sort();
+    const todayOrAfter = allDates.filter((d) => d >= todayIso);
+    const afterToday = allDates.filter((d) => d > todayIso);
+    const nwAfterToday = afterToday.filter(
+      (d) => d >= nextWeek.start && d <= nextWeek.end,
+    );
+
+    if (todayOrAfter.includes(todayIso)) {
+      setShowPastDates(false);
+      setSelectedDates([todayIso]);
+    } else if (nwAfterToday.length > 0) {
+      setShowPastDates(false);
+      setSelectedDates(nwAfterToday);
+    } else if (afterToday.length > 0) {
+      setShowPastDates(false);
+      setSelectedDates(afterToday);
+    } else {
+      setShowPastDates(true);
+      setSelectedDates(allDates.slice(-4));
+    }
+  };
+
   const parseFiles = async (fileList) => {
     const files = [...(fileList || [])];
     if (!files.length) return;
     setParsing(true);
     try {
-      const results = [];
+      const entries = [];
       for (const file of files) {
         const buffer = await file.arrayBuffer();
-        const parsed = parseDcShipmentFile(buffer, file.name);
-        results.push(parsed);
+        entries.push({name: file.name, buffer});
       }
-      setLoadedFiles(results);
-
-      const allDates = [
-        ...new Set(
-          results
-            .flatMap((f) => f.dateSummaries.map((d) => d.date))
-            .filter(Boolean),
-        ),
-      ].sort();
-      const todayOrAfter = allDates.filter((d) => d >= todayIso);
-      const afterToday = allDates.filter((d) => d > todayIso);
-      const nwAfterToday = afterToday.filter(
-        (d) => d >= nextWeek.start && d <= nextWeek.end,
-      );
-
-      // Mặc định chỉ hiển thị & chọn các ngày >= ngày hiện tại:
-      // - Có đúng ngày hôm nay → chọn ngày hôm nay
-      // - Không có → ưu tiên các ngày tuần sau (> hôm nay), hoặc toàn bộ ngày > hôm nay
-      if (todayOrAfter.includes(todayIso)) {
-        setShowPastDates(false);
-        setSelectedDates([todayIso]);
-      } else if (nwAfterToday.length > 0) {
-        setShowPastDates(false);
-        setSelectedDates(nwAfterToday);
-      } else if (afterToday.length > 0) {
-        setShowPastDates(false);
-        setSelectedDates(afterToday);
-      } else {
-        setShowPastDates(true);
-        setSelectedDates(allDates.slice(-4));
-      }
+      rawFilesRef.current = entries;
+      runParseBuffers(entries, activeMapping);
     } catch (err) {
       console.error('DC Shipment parse error:', err);
       showToast?.(`Lỗi đọc file Shipment DC: ${err?.message || err}`);
     } finally {
       setParsing(false);
+    }
+  };
+
+  const detectedHeadersFromFirstFile = useMemo(
+    () => loadedFiles[0]?.detectedHeaders || [],
+    [loadedFiles],
+  );
+
+  const planColsSummaryText = useMemo(
+    () => MAPPING_FIELDS.map((f) => activeMapping.planDest[f.key]).join(', '),
+    [activeMapping],
+  );
+
+  const updateDraftDcSource = (key, value) => {
+    setDraftMapping((prev) => ({
+      ...prev,
+      dcSource: {...prev.dcSource, [key]: value},
+    }));
+  };
+
+  const updateDraftPlanDest = (key, value) => {
+    setDraftMapping((prev) => ({
+      ...prev,
+      planDest: {
+        ...prev.planDest,
+        [key]:
+          key === 'minDataRow'
+            ? value
+            : String(value || '')
+                .toUpperCase()
+                .replace(/[^A-Z]/g, '')
+                .slice(0, 3),
+      },
+    }));
+  };
+
+  const updateDraftPkDest = (key, value) => {
+    setDraftMapping((prev) => ({
+      ...prev,
+      pkDest: {
+        ...prev.pkDest,
+        [key]:
+          key === 'dn' || key === 'palletQty'
+            ? String(value || '')
+                .toUpperCase()
+                .replace(/[^A-Z]/g, '')
+                .slice(0, 3)
+            : value,
+      },
+    }));
+  };
+
+  const appendHeaderToDraft = (fieldKey, headerLabel) => {
+    if (!headerLabel) return;
+    setDraftMapping((prev) => {
+      const cur = String(prev.dcSource[fieldKey] || '').trim();
+      const parts = cur
+        ? cur
+            .split(/[,;|\n]/)
+            .map((s) => s.trim())
+            .filter(Boolean)
+        : [];
+      const exists = parts.some(
+        (p) => p.toLowerCase() === headerLabel.toLowerCase(),
+      );
+      const next = exists ? cur : [headerLabel, ...parts].join(', ');
+      return {
+        ...prev,
+        dcSource: {...prev.dcSource, [fieldKey]: next},
+      };
+    });
+  };
+
+  const handleSaveMapping = async () => {
+    for (const f of MAPPING_FIELDS) {
+      if (f.required && !normalizeColumnLetter(draftMapping.planDest[f.key])) {
+        showToast?.(`Cột đích Plan ship của "${f.label}" không hợp lệ (cần A..ZZZ).`);
+        return;
+      }
+      if (f.required && !String(draftMapping.dcSource[f.key] || '').trim()) {
+        showToast?.(`Tên cột nguồn DC của "${f.label}" không được để trống.`);
+        return;
+      }
+    }
+    if (
+      !normalizeColumnLetter(draftMapping.pkDest.dn) ||
+      !normalizeColumnLetter(draftMapping.pkDest.palletQty)
+    ) {
+      showToast?.('Cột DN và SL Pallet của Check sheet PK phải là chữ cái cột hợp lệ (VD: H, O).');
+      return;
+    }
+
+    try {
+      const saved = onSaveColumnMapping
+        ? await onSaveColumnMapping(draftMapping, {
+            saveToGoogleSheets: isLiveDb,
+          })
+        : normalizeColumnMapping(draftMapping);
+      setMappingOpen(false);
+      if (rawFilesRef.current.length > 0) {
+        try {
+          runParseBuffers(rawFilesRef.current, saved);
+        } catch (err) {
+          showToast?.(`Đã lưu mapping, nhưng đọc lại file DC lỗi: ${err?.message || err}`);
+        }
+      }
+    } catch {
+      // toast đã được xử lý trong store
     }
   };
 
@@ -345,13 +484,269 @@ export function DcShipmentImportModal({
         }}
       />
 
-      {/* Mapping hint */}
+      {/* Dynamic Mapping Banner + Editor */}
       <div className="op-dc-mapping-note">
-        <strong>Mapping cột vàng tự động (Plan ship ← DC):</strong>{' '}
-        <code>Ship date ← Ship Date</code> · <code>Mã hàng ← GPN</code> ·{' '}
-        <code>Q&apos;ty ← SHIPPING QTY</code> · <code>DN ← DN</code> ·{' '}
-        <code>REMARK ← SW</code> · <code>Country ← Destination country</code> ·{' '}
-        <code>Fowarder ← Fowarder</code> · <code>NCU/CU ← CU/NCU</code>
+        <div className="op-dc-mapping-head">
+          <div className="op-dc-mapping-summary">
+            <strong>Mapping cột (Plan ship ← DC):</strong>{' '}
+            {MAPPING_FIELDS.map((field, idx) => {
+              const matchedCol = loadedFiles[0]?.mappedColumns?.[field.key];
+              const matchedHeader = loadedFiles[0]?.mappedHeaders?.[field.key];
+              const srcLabel =
+                matchedHeader ||
+                getPrimaryAliasLabel(activeMapping.dcSource[field.key]) ||
+                field.defaultHint;
+              return (
+                <span key={field.key}>
+                  {idx > 0 ? ' · ' : ''}
+                  <code>
+                    {field.label} ({activeMapping.planDest[field.key]}) ←{' '}
+                    {srcLabel}
+                    {matchedCol ? ` [${matchedCol}]` : ''}
+                  </code>
+                </span>
+              );
+            })}
+          </div>
+          <div className="op-dc-mapping-actions">
+            <span
+              className={`op-dc-source-pill${columnMappingMeta?.source === 'sheet' ? ' is-db' : ''}`}
+              title={
+                columnMappingMeta?.updatedAt
+                  ? `Cập nhật lúc: ${columnMappingMeta.updatedAt}`
+                  : 'Đang dùng cấu hình mặc định'
+              }
+            >
+              <Database size={11} />
+              {columnMappingMeta?.source === 'sheet'
+                ? `DB: ${columnMappingMeta?.sheetName || '_AppConfig'}`
+                : columnMappingMeta?.source === 'local'
+                  ? 'Lưu Local'
+                  : 'Mặc định'}
+            </span>
+            <button
+              type="button"
+              className="btn btn-sm op-dc-map-toggle-btn"
+              onClick={() => {
+                if (!mappingOpen) setDraftMapping(activeMapping);
+                setMappingOpen((v) => !v);
+              }}
+            >
+              <SlidersHorizontal size={12} />
+              {mappingOpen ? 'Đóng cấu hình' : 'Tùy chỉnh cột'}
+            </button>
+          </div>
+        </div>
+
+        {mappingOpen && (
+          <div className="op-dc-mapping-editor">
+            <div className="op-dc-mapping-editor-desc">
+              Nhập các tên cột khả dĩ trong file DC (cách nhau bởi dấu phẩy{' '}
+              <code>,</code>) và chữ cái cột đích trên Google Sheets. Cấu hình
+              được lưu trực tiếp vào tab{' '}
+              <code>{columnMappingMeta?.sheetName || '_AppConfig'}</code> trên
+              Google Sheets để cả nhóm dùng chung.
+            </div>
+
+            <div className="op-dc-map-table-wrap">
+              <table className="op-dc-map-table">
+                <thead>
+                  <tr>
+                    <th style={{width: 120}}>Trường dữ liệu</th>
+                    <th>Tên cột trong file DC (nhiều alias cách nhau bằng ,)</th>
+                    {detectedHeadersFromFirstFile.length > 0 && (
+                      <th style={{width: 185}}>Chọn nhanh từ file DC</th>
+                    )}
+                    <th style={{width: 96, textAlign: 'center'}}>
+                      Cột Plan ship
+                    </th>
+                    {loadedFiles.length > 0 && (
+                      <th style={{width: 118, textAlign: 'center'}}>
+                        Trạng thái
+                      </th>
+                    )}
+                  </tr>
+                </thead>
+                <tbody>
+                  {MAPPING_FIELDS.map((field) => {
+                    const matchedCol =
+                      loadedFiles[0]?.mappedColumns?.[field.key];
+                    const matchedHeader =
+                      loadedFiles[0]?.mappedHeaders?.[field.key];
+                    return (
+                      <tr key={field.key}>
+                        <td>
+                          <strong>{field.label}</strong>
+                          {field.required && (
+                            <span className="op-dc-req">*</span>
+                          )}
+                        </td>
+                        <td>
+                          <input
+                            type="text"
+                            className="op-dc-map-input"
+                            value={draftMapping.dcSource[field.key] || ''}
+                            placeholder={field.defaultHint}
+                            onChange={(e) =>
+                              updateDraftDcSource(field.key, e.target.value)
+                            }
+                          />
+                        </td>
+                        {detectedHeadersFromFirstFile.length > 0 && (
+                          <td>
+                            <select
+                              className="op-dc-map-input"
+                              value=""
+                              onChange={(e) => {
+                                appendHeaderToDraft(field.key, e.target.value);
+                              }}
+                            >
+                              <option value="">+ Thêm cột từ file…</option>
+                              {detectedHeadersFromFirstFile.map((h) => (
+                                <option
+                                  key={`${h.col}-${h.label}`}
+                                  value={h.label}
+                                >
+                                  {h.col}: {h.label}
+                                </option>
+                              ))}
+                            </select>
+                          </td>
+                        )}
+                        <td style={{textAlign: 'center'}}>
+                          <input
+                            type="text"
+                            className="op-dc-map-input op-dc-map-col-input"
+                            value={draftMapping.planDest[field.key] || ''}
+                            placeholder={
+                              DEFAULT_COLUMN_MAPPING.planDest[field.key]
+                            }
+                            onChange={(e) =>
+                              updateDraftPlanDest(field.key, e.target.value)
+                            }
+                          />
+                        </td>
+                        {loadedFiles.length > 0 && (
+                          <td style={{textAlign: 'center'}}>
+                            {matchedCol ? (
+                              <span
+                                className="op-badge op-badge-full"
+                                title={matchedHeader}
+                              >
+                                Khớp {matchedCol}
+                              </span>
+                            ) : (
+                              <span className="op-badge op-badge-error">
+                                Chưa khớp
+                              </span>
+                            )}
+                          </td>
+                        )}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="op-dc-map-extra-grid">
+              <label className="op-dc-map-extra-field">
+                <span>Dòng bắt đầu Plan ship</span>
+                <input
+                  type="number"
+                  min={2}
+                  className="op-dc-map-input"
+                  value={draftMapping.planDest.minDataRow}
+                  onChange={(e) =>
+                    updateDraftPlanDest('minDataRow', e.target.value)
+                  }
+                />
+              </label>
+              <label className="op-dc-map-extra-field">
+                <span>Tên sheet Check sheet PK</span>
+                <input
+                  type="text"
+                  className="op-dc-map-input"
+                  value={draftMapping.pkDest.sheetName}
+                  onChange={(e) =>
+                    updateDraftPkDest('sheetName', e.target.value)
+                  }
+                />
+              </label>
+              <label className="op-dc-map-extra-field">
+                <span>Dòng bắt đầu PK</span>
+                <input
+                  type="number"
+                  min={2}
+                  className="op-dc-map-input"
+                  value={draftMapping.pkDest.minDataRow}
+                  onChange={(e) =>
+                    updateDraftPkDest('minDataRow', e.target.value)
+                  }
+                />
+              </label>
+              <label className="op-dc-map-extra-field">
+                <span>Cột DN (PK)</span>
+                <input
+                  type="text"
+                  className="op-dc-map-input op-dc-map-col-input"
+                  value={draftMapping.pkDest.dn}
+                  onChange={(e) => updateDraftPkDest('dn', e.target.value)}
+                />
+              </label>
+              <label className="op-dc-map-extra-field">
+                <span>Cột SL Pallet (PK)</span>
+                <input
+                  type="text"
+                  className="op-dc-map-input op-dc-map-col-input"
+                  value={draftMapping.pkDest.palletQty}
+                  onChange={(e) =>
+                    updateDraftPkDest('palletQty', e.target.value)
+                  }
+                />
+              </label>
+            </div>
+
+            <div className="op-dc-map-footer">
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setDraftMapping(DEFAULT_COLUMN_MAPPING)}
+              >
+                <RotateCcw size={13} />
+                Khôi phục mặc định
+              </button>
+              <div style={{display: 'flex', gap: 8}}>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={isSavingMapping}
+                  onClick={() => {
+                    setDraftMapping(activeMapping);
+                    setMappingOpen(false);
+                  }}
+                >
+                  Hủy
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  disabled={isSavingMapping}
+                  onClick={handleSaveMapping}
+                >
+                  {isSavingMapping ? (
+                    <Loader2 size={13} className="op-spin" />
+                  ) : (
+                    <Save size={13} />
+                  )}
+                  {isLiveDb
+                    ? 'Lưu vào Google Sheets'
+                    : 'Lưu cấu hình (Local)'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Step 1: Upload DC file(s) */}
@@ -725,7 +1120,7 @@ export function DcShipmentImportModal({
           )}
           <div className="op-form-hint" style={{marginTop: 6}}>
             {isLiveDb
-              ? 'Hệ thống chỉ ghi nối xuống các dòng tiếp theo của cột vàng (D, H, I, J, K, L, M, V) ở Plan ship và cột H, O ở Check sheet PK — toàn bộ dòng cũ và cột công thức đều được giữ nguyên.'
+              ? `Hệ thống chỉ ghi nối xuống các dòng tiếp theo của cột (${planColsSummaryText}) ở Plan ship và cột (${activeMapping.pkDest.dn}, ${activeMapping.pkDest.palletQty}) ở "${activeMapping.pkDest.sheetName}" — toàn bộ dòng cũ và cột công thức đều được giữ nguyên.`
               : 'Dữ liệu sẽ được nối tiếp vào cuối Plan ship và tự tách pallet sang Check sheet PK (không xóa dữ liệu cũ).'}
           </div>
         </div>

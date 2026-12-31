@@ -33,7 +33,7 @@ function mapErrorCode(errorText) {
     return 'Không có dòng dữ liệu nào để ghi xuống Google Sheets.';
   }
   if (code.includes('UNKNOWN_POST_ACTION')) {
-    return 'File OrderPacking.gs trên Apps Script chưa được cập nhật bản mới (thiếu appendOrderPacking). Hãy copy lại apps-script/OrderPacking.gs và Deploy → New version.';
+    return 'File OrderPacking.gs trên Apps Script chưa được cập nhật bản mới (thiếu appendOrderPacking / saveColumnMapping). Hãy copy lại apps-script/OrderPacking.gs và Deploy → New version.';
   }
   return code || 'Lỗi không xác định từ Google Apps Script.';
 }
@@ -103,9 +103,61 @@ export function fetchOrderPackingSheet(
   });
 }
 
+export function fetchOrderPackingColumnMapping(config) {
+  return getOrderPackingRequest(config, 'getColumnMapping');
+}
+
+export async function saveOrderPackingColumnMapping(config, columnMapping) {
+  const base = normalizeWebAppUrl(config?.webAppUrl);
+  const apiKey = String(config?.apiKey || '').trim();
+  const payload = {
+    action: 'saveColumnMapping',
+    columnMapping,
+    ...(apiKey ? { apiKey } : {}),
+  };
+
+  let response;
+  try {
+    response = await fetch(base, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(payload),
+      redirect: 'follow',
+    });
+  } catch {
+    throw new Error(
+      'Không gửi được cấu hình mapping lên Google Apps Script (kiểm tra mạng, URL hoặc tường lửa).',
+    );
+  }
+
+  if (!response.ok) {
+    throw new Error(`HTTP ${response.status}: Lưu cấu hình mapping thất bại.`);
+  }
+
+  let json;
+  try {
+    json = await response.json();
+  } catch {
+    throw new Error(
+      'Phản hồi POST không phải JSON — hãy kiểm tra bạn đã dán OrderPacking.gs mới và Deploy → New version (Who has access: "Anyone").',
+    );
+  }
+
+  if (!json.ok) {
+    throw new Error(mapErrorCode(json.error));
+  }
+
+  return json.data;
+}
+
 export async function appendOrderPackingToSheet(
   config,
-  { planRows = [], pkRows = [], pkSheetName = 'Check sheet PK' } = {},
+  {
+    planRows = [],
+    pkRows = [],
+    pkSheetName = 'Check sheet PK',
+    columnMapping = null,
+  } = {},
 ) {
   const base = normalizeWebAppUrl(config?.webAppUrl);
   const apiKey = String(config?.apiKey || '').trim();
@@ -115,6 +167,7 @@ export async function appendOrderPackingToSheet(
     pkSheetName,
     planRows,
     pkRows,
+    ...(columnMapping ? { columnMapping } : {}),
     ...(apiKey ? { apiKey } : {}),
   };
 

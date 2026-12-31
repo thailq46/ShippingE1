@@ -5,8 +5,10 @@ import {
   buildSummaryMatrix,
   computePlanShipRow,
   createRowId,
+  DEFAULT_COLUMN_MAPPING,
   exportOrderPackingWorkbook,
   generateCheckSheetRows,
+  normalizeColumnMapping,
   normalizeSkuKey,
   parseFlexibleDate,
   parseNumeric,
@@ -16,6 +18,7 @@ import {
   appendOrderPackingToSheet,
   fetchOrderPackingSheet,
   pingOrderPackingSheet,
+  saveOrderPackingColumnMapping,
 } from '../services/orderPackingSync';
 
 const ENV_PACKING_SYNC_CONFIG = {
@@ -112,6 +115,19 @@ export function useOrderPackingStore(showToast) {
   const [isExporting, setIsExporting] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const [isAppending, setIsAppending] = useState(false);
+  const [isSavingMapping, setIsSavingMapping] = useState(false);
+  const [columnMapping, setColumnMapping] = useState(() => {
+    const saved = safeLoadJson(STORAGE_KEYS.ORDER_PACKING_COLUMN_MAPPING, null);
+    return normalizeColumnMapping(saved?.mapping || DEFAULT_COLUMN_MAPPING);
+  });
+  const [columnMappingMeta, setColumnMappingMeta] = useState(() => {
+    const saved = safeLoadJson(STORAGE_KEYS.ORDER_PACKING_COLUMN_MAPPING, null);
+    return {
+      source: saved?.meta?.source || (saved?.mapping ? 'local' : 'default'),
+      updatedAt: saved?.meta?.updatedAt || '',
+      sheetName: saved?.meta?.sheetName || '_AppConfig',
+    };
+  });
   const [syncStatus, setSyncStatus] = useState(() =>
     String(loadInitialSyncConfig().webAppUrl || '').trim()
       ? 'idle'
@@ -459,10 +475,79 @@ export function useOrderPackingStore(showToast) {
     showToast?.('Đã ngắt kết nối Google Sheets Live DB (chuyển về chế độ Offline Excel).');
   }, [showToast]);
 
+  const applyRemoteColumnMapping = useCallback((data) => {
+    if (!data?.columnMapping) return;
+    const meta = data.columnMappingMeta || {};
+    if (meta.source === 'sheet') {
+      const normalized = normalizeColumnMapping(data.columnMapping);
+      const nextMeta = {
+        source: 'sheet',
+        updatedAt: meta.updatedAt || '',
+        sheetName: meta.sheetName || '_AppConfig',
+      };
+      setColumnMapping(normalized);
+      setColumnMappingMeta(nextMeta);
+      safeSaveJson(STORAGE_KEYS.ORDER_PACKING_COLUMN_MAPPING, {
+        mapping: normalized,
+        meta: nextMeta,
+      });
+    }
+  }, []);
+
+  const saveColumnMapping = useCallback(
+    async (nextMapping, { saveToGoogleSheets = isLiveDb } = {}) => {
+      const normalized = normalizeColumnMapping(nextMapping);
+      if (saveToGoogleSheets && isLiveDb) {
+        setIsSavingMapping(true);
+        try {
+          const data = await saveOrderPackingColumnMapping(syncConfig, normalized);
+          const savedNorm = normalizeColumnMapping(data.columnMapping || normalized);
+          const nextMeta = {
+            source: data.columnMappingMeta?.source || 'sheet',
+            updatedAt: data.columnMappingMeta?.updatedAt || new Date().toISOString(),
+            sheetName: data.columnMappingMeta?.sheetName || '_AppConfig',
+          };
+          setColumnMapping(savedNorm);
+          setColumnMappingMeta(nextMeta);
+          safeSaveJson(STORAGE_KEYS.ORDER_PACKING_COLUMN_MAPPING, {
+            mapping: savedNorm,
+            meta: nextMeta,
+          });
+          showToast?.(
+            `Đã lưu cấu hình cột vào Google Sheets (tab "${nextMeta.sheetName}").`,
+          );
+          return savedNorm;
+        } catch (err) {
+          const msg = err?.message || String(err);
+          showToast?.(`Lỗi lưu cấu hình cột: ${msg}`);
+          throw err;
+        } finally {
+          setIsSavingMapping(false);
+        }
+      }
+
+      const nextMeta = {
+        source: 'local',
+        updatedAt: new Date().toISOString(),
+        sheetName: '_AppConfig',
+      };
+      setColumnMapping(normalized);
+      setColumnMappingMeta(nextMeta);
+      safeSaveJson(STORAGE_KEYS.ORDER_PACKING_COLUMN_MAPPING, {
+        mapping: normalized,
+        meta: nextMeta,
+      });
+      showToast?.('Đã lưu cấu hình cột trên máy này (chế độ Offline).');
+      return normalized;
+    },
+    [isLiveDb, syncConfig, showToast],
+  );
+
   const testSyncConnection = useCallback(
     async (overrideConfig) => {
       const cfg = { ...syncConfig, ...(overrideConfig || {}) };
       const data = await pingOrderPackingSheet(cfg);
+      applyRemoteColumnMapping(data);
       setSyncConfig((prev) => ({
         ...prev,
         ...cfg,
@@ -471,7 +556,7 @@ export function useOrderPackingStore(showToast) {
       }));
       return data;
     },
-    [syncConfig],
+    [syncConfig, applyRemoteColumnMapping],
   );
 
   const syncFromGoogleSheets = useCallback(
@@ -553,6 +638,8 @@ export function useOrderPackingStore(showToast) {
           loadedPlanCount = normalizedPlan.length;
         }
 
+        applyRemoteColumnMapping(data);
+
         const syncedAt = new Date().toISOString();
         setSyncConfig((prev) => ({
           ...prev,
@@ -602,7 +689,7 @@ export function useOrderPackingStore(showToast) {
         setIsSyncing(false);
       }
     },
-    [syncConfig, showToast],
+    [syncConfig, showToast, applyRemoteColumnMapping],
   );
 
   // Tự động fetch dữ liệu trực tiếp từ Google Sheets khi mở app (Live DB)
@@ -674,7 +761,8 @@ export function useOrderPackingStore(showToast) {
               layer: p.layer,
               remark: p.remark,
             })),
-            pkSheetName: 'Check sheet PK',
+            pkSheetName: columnMapping.pkDest?.sheetName || 'Check sheet PK',
+            columnMapping,
           });
 
           // Cập nhật giao diện ngay lập tức rồi đồng bộ lại từ Google Sheets
@@ -719,7 +807,7 @@ export function useOrderPackingStore(showToast) {
       );
       return true;
     },
-    [a1Map, isLiveDb, syncConfig, syncFromGoogleSheets, showToast],
+    [a1Map, isLiveDb, syncConfig, syncFromGoogleSheets, showToast, columnMapping],
   );
 
   // ---------------- Export Excel ----------------
@@ -764,10 +852,14 @@ export function useOrderPackingStore(showToast) {
     isExporting,
     isSyncing,
     isAppending,
+    isSavingMapping,
     isLiveDb,
     syncStatus,
     syncError,
     syncConfig,
+    columnMapping,
+    columnMappingMeta,
+    saveColumnMapping,
     saveSyncConfig,
     disconnectDb,
     testSyncConnection,
