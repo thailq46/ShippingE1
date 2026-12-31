@@ -2,12 +2,14 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { STORAGE_KEYS } from '../constants/storageKeys';
 import {
   buildA1Map,
+  buildPlanEditChangeParts,
   buildSummaryMatrix,
   computePlanShipRow,
   createRowId,
   DEFAULT_COLUMN_MAPPING,
   exportOrderPackingWorkbook,
   generateCheckSheetRows,
+  mergeRemarkForEdit,
   normalizeColumnMapping,
   normalizeSkuKey,
   parseFlexibleDate,
@@ -15,9 +17,12 @@ import {
 } from '../services/orderPacking';
 import {
   appendOrderPackingToSheet,
+  deleteA1RowOnSheet,
   fetchOrderPackingSheet,
   pingOrderPackingSheet,
   saveOrderPackingColumnMapping,
+  updateOrderPackingRowOnSheet,
+  upsertA1RowOnSheet,
 } from '../services/orderPackingSync';
 
 const ENV_PACKING_SYNC_CONFIG = {
@@ -32,8 +37,6 @@ const DEFAULT_PACKING_SYNC_CONFIG = {
   apiKey: ENV_PACKING_SYNC_CONFIG.apiKey,
   a1SheetName: ENV_PACKING_SYNC_CONFIG.a1SheetName || 'A1',
   planSheetName: ENV_PACKING_SYNC_CONFIG.planSheetName || 'Plan ship',
-  autoRefreshSec: 60, // 0 = tắt tự động làm mới định kỳ
-  refreshOnFocus: true, // tự làm mới khi quay lại tab trình duyệt
   lastSyncedAt: '',
   spreadsheetName: '',
   disconnected: false,
@@ -112,8 +115,9 @@ export function useOrderPackingStore(showToast, auth) {
     return {
       projectName: saved?.projectName || 'CGY4- P26',
       planRows: !isLive && Array.isArray(saved?.planRows) ? saved.planRows : [],
+      // Check sheet PK là bảng chỉ đọc tính từ Plan ship -> không giữ pkOverrides cũ ở chế độ Live DB
       pkOverrides:
-        saved?.pkOverrides && typeof saved.pkOverrides === 'object'
+        !isLive && saved?.pkOverrides && typeof saved.pkOverrides === 'object'
           ? saved.pkOverrides
           : {},
       lastFileName: isLive ? '' : saved?.lastFileName || '',
@@ -123,6 +127,7 @@ export function useOrderPackingStore(showToast, auth) {
   const [isExporting, setIsExporting] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const [isAppending, setIsAppending] = useState(false);
+  const [isSavingA1, setIsSavingA1] = useState(false);
   const [isSavingMapping, setIsSavingMapping] = useState(false);
   const [columnMapping, setColumnMapping] = useState(() => {
     const saved = safeLoadJson(STORAGE_KEYS.ORDER_PACKING_COLUMN_MAPPING, null);
@@ -159,11 +164,11 @@ export function useOrderPackingStore(showToast, auth) {
 
   useEffect(() => {
     if (isLiveDb) {
-      // Giữ projectName và dữ liệu check kho tạm thời, KHÔNG cache planRows
+      // Chỉ giữ projectName, KHÔNG cache planRows hay pkOverrides cũ
       safeSaveJson(STORAGE_KEYS.ORDER_PACKING_STATE, {
         projectName: stateMeta.projectName,
         planRows: [],
-        pkOverrides: stateMeta.pkOverrides,
+        pkOverrides: {},
         lastFileName: '',
       });
       return;
@@ -303,49 +308,44 @@ export function useOrderPackingStore(showToast, auth) {
         delete next[overrideKey];
         return { ...prev, pkOverrides: next };
       });
-      showToast?.('Đã khôi phục dòng pallet về giá trị chia tự động.');
+      showToast?.('Đã khôi phục dòng pallet về giá trị gốc.');
     },
     [requireAdmin, showToast],
   );
 
-  // ---------------- Master A1 CRUD ----------------
-  const upsertA1Row = useCallback(
-    (rowData) => {
+  const savePkRowEdit = useCallback(
+    (overrideKey, { remark, palletQty, isSameAsOriginal = false }) => {
       if (!requireAdmin()) return false;
-      const key = normalizeSkuKey(rowData.sku);
-      if (!key) {
-        showToast?.('Vui lòng nhập mã SKU.');
-        return false;
-      }
-      setA1Rows((prev) => {
-        const idxById = rowData.id ? prev.findIndex((r) => r.id === rowData.id) : -1;
-        if (idxById >= 0) {
-          const next = [...prev];
-          next[idxById] = { ...next[idxById], ...rowData };
-          return next;
+      setStateMeta((prev) => {
+        const nextOverrides = { ...prev.pkOverrides };
+        if (isSameAsOriginal) {
+          const current = nextOverrides[overrideKey];
+          if (current) {
+            const rest = { ...current };
+            delete rest.manualRemark;
+            delete rest.palletQtyOverride;
+            if (Object.keys(rest).length === 0) {
+              delete nextOverrides[overrideKey];
+            } else {
+              nextOverrides[overrideKey] = rest;
+            }
+          }
+        } else {
+          const current = nextOverrides[overrideKey] || {};
+          nextOverrides[overrideKey] = {
+            ...current,
+            manualRemark: remark,
+            palletQtyOverride: String(palletQty),
+          };
         }
-        const idxBySku = prev.findIndex((r) => normalizeSkuKey(r.sku) === key);
-        if (idxBySku >= 0) {
-          const next = [...prev];
-          next[idxBySku] = { ...next[idxBySku], ...rowData, id: next[idxBySku].id };
-          return next;
-        }
-        return [
-          ...prev,
-          { ...rowData, id: createRowId('a1'), tt: prev.length + 1 },
-        ];
+        return { ...prev, pkOverrides: nextOverrides };
       });
-      showToast?.(`Đã lưu Master A1: ${rowData.sku}`);
+      showToast?.(
+        isSameAsOriginal
+          ? 'Dữ liệu trùng với bản gốc — đã khôi phục mặc định.'
+          : 'Đã lưu chỉnh sửa Remark & SL Pallet (O).',
+      );
       return true;
-    },
-    [requireAdmin, showToast],
-  );
-
-  const deleteA1Row = useCallback(
-    (id) => {
-      if (!requireAdmin()) return;
-      setA1Rows((prev) => prev.filter((r) => r.id !== id));
-      showToast?.('Đã xóa SKU khỏi Master A1.');
     },
     [requireAdmin, showToast],
   );
@@ -403,9 +403,6 @@ export function useOrderPackingStore(showToast, auth) {
 
   const saveColumnMapping = useCallback(
     async (nextMapping, { saveToGoogleSheets = isLiveDb } = {}) => {
-      if (!requireAdmin()) {
-        throw new Error('FORBIDDEN_ADMIN_ONLY');
-      }
       const normalized = normalizeColumnMapping(nextMapping);
       if (saveToGoogleSheets && isLiveDb) {
         setIsSavingMapping(true);
@@ -456,7 +453,7 @@ export function useOrderPackingStore(showToast, auth) {
       showToast?.('Đã lưu cấu hình cột trên máy này (chế độ Offline).');
       return normalized;
     },
-    [isLiveDb, syncConfig, showToast, requireAdmin, authToken, handleAuthError],
+    [isLiveDb, syncConfig, showToast, authToken, handleAuthError],
   );
 
   const testSyncConnection = useCallback(
@@ -506,11 +503,18 @@ export function useOrderPackingStore(showToast, auth) {
         if (wantA1 && Array.isArray(data.a1Rows)) {
           const normalizedA1 = data.a1Rows
             .filter((r) => r && String(r.sku || '').trim())
-            .map((r, idx) => ({
-              id: createRowId('a1'),
-              tt: idx + 1,
-              model: String(r.model || '').trim(),
-              sku: String(r.sku || '').trim(),
+            .map((r, idx) => {
+              const rowNum = Number(r.sheetRowNumber) || 0;
+              const skuStr = String(r.sku || '').trim();
+              const stableId = rowNum
+                ? `a1_r${rowNum}_${skuStr.toUpperCase()}`
+                : createRowId('a1');
+              return {
+                id: stableId,
+                sheetRowNumber: rowNum,
+                tt: idx + 1,
+                model: String(r.model || '').trim(),
+                sku: skuStr,
               ct: parseNumeric(r.ct, 0),
               boxPerLayer: parseNumeric(r.boxPerLayer, 0),
               layerPerPallet: parseNumeric(r.layerPerPallet, 0),
@@ -522,7 +526,8 @@ export function useOrderPackingStore(showToast, auth) {
               cornerTop1Dim: String(r.cornerTop1Dim || '').trim(),
               cornerTop2Dim: String(r.cornerTop2Dim || '').trim(),
               cornerSideDim: String(r.cornerSideDim || '').trim(),
-            }));
+            };
+          });
           setA1Rows(normalizedA1);
           loadedA1Count = normalizedA1.length;
         }
@@ -530,17 +535,26 @@ export function useOrderPackingStore(showToast, auth) {
         if (wantPlan && Array.isArray(data.planRows)) {
           const normalizedPlan = data.planRows
             .filter((r) => r && (r.sku || r.dn || parseNumeric(r.qty, 0) > 0))
-            .map((r) => ({
-              id: createRowId('ps'),
-              shipDate: parseFlexibleDate(r.shipDate),
-              sku: String(r.sku || '').trim(),
-              qty: parseNumeric(r.qty, 0),
-              dn: String(r.dn || '').trim(),
-              remark: String(r.remark || '').trim(),
-              country: String(r.country || '').trim().toUpperCase(),
-              forwarder: String(r.forwarder || '').trim(),
-              ncuCu: String(r.ncuCu || '').trim().toUpperCase(),
-            }));
+            .map((r) => {
+              const rowNum = Number(r.sheetRowNumber) || 0;
+              const skuKey = String(r.sku || '').trim().toUpperCase();
+              const dnKey = String(r.dn || '').trim();
+              const stableId = rowNum
+                ? `ps_r${rowNum}_${skuKey}_${dnKey}`
+                : createRowId('ps');
+              return {
+                id: stableId,
+                sheetRowNumber: rowNum,
+                shipDate: parseFlexibleDate(r.shipDate),
+                sku: String(r.sku || '').trim(),
+                qty: parseNumeric(r.qty, 0),
+                dn: dnKey,
+                remark: String(r.remark || '').trim(),
+                country: String(r.country || '').trim().toUpperCase(),
+                forwarder: String(r.forwarder || '').trim(),
+                ncuCu: String(r.ncuCu || '').trim().toUpperCase(),
+              };
+            });
 
           setStateMeta((prev) => ({
             ...prev,
@@ -548,7 +562,7 @@ export function useOrderPackingStore(showToast, auth) {
               planMode === 'append'
                 ? [...prev.planRows, ...normalizedPlan]
                 : normalizedPlan,
-            pkOverrides: keepCheckOverrides ? prev.pkOverrides : {},
+            pkOverrides: isLiveDb ? {} : keepCheckOverrides ? prev.pkOverrides : {},
             lastFileName: `Google Sheets: ${data.spreadsheetName || 'Order Packing'}`,
           }));
           loadedPlanCount = normalizedPlan.length;
@@ -614,33 +628,6 @@ export function useOrderPackingStore(showToast, auth) {
     syncFromGoogleSheets({ silent: true, wantA1: true, wantPlan: true, planMode: 'replace' });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [syncConfig.webAppUrl, syncConfig.apiKey, syncConfig.a1SheetName, syncConfig.planSheetName]);
-
-  // Tự động làm mới định kỳ (polling) khi bật autoRefreshSec > 0
-  useEffect(() => {
-    const sec = Number(syncConfig.autoRefreshSec) || 0;
-    if (!isLiveDb || sec <= 0) return undefined;
-    const timer = window.setInterval(() => {
-      if (document.hidden || isSyncing) return;
-      syncFromGoogleSheets({ silent: true, wantA1: true, wantPlan: true, planMode: 'replace' });
-    }, sec * 1000);
-    return () => window.clearInterval(timer);
-  }, [isLiveDb, syncConfig.autoRefreshSec, isSyncing, syncFromGoogleSheets]);
-
-  // Tự động làm mới khi người dùng quay lại tab DeliveryHub (VD: sau khi sửa trên Google Sheets)
-  useEffect(() => {
-    if (!isLiveDb || !syncConfig.refreshOnFocus) return undefined;
-    const onVisible = () => {
-      if (document.hidden || isSyncing) return;
-      const lastMs = syncConfig.lastSyncedAt
-        ? new Date(syncConfig.lastSyncedAt).getTime()
-        : 0;
-      if (Date.now() - lastMs > 5000) {
-        syncFromGoogleSheets({ silent: true, wantA1: true, wantPlan: true, planMode: 'replace' });
-      }
-    };
-    document.addEventListener('visibilitychange', onVisible);
-    return () => document.removeEventListener('visibilitychange', onVisible);
-  }, [isLiveDb, syncConfig.refreshOnFocus, syncConfig.lastSyncedAt, isSyncing, syncFromGoogleSheets]);
 
   // ---------------- Append DC Shipment -> Plan ship + Check sheet PK ----------------
   const appendFromDcShipment = useCallback(
@@ -748,21 +735,138 @@ export function useOrderPackingStore(showToast, auth) {
   );
 
   const addOrUpdatePlanRow = useCallback(
-    async (rowData) => {
+    async (rowData, originalSnapshot = null, { forceOverwrite = false } = {}) => {
       if (!requireAdmin()) return false;
       if (rowData.id) {
-        setStateMeta((prev) => {
-          const exists = prev.planRows.findIndex((r) => r.id === rowData.id);
-          if (exists < 0) return prev;
-          const next = [...prev.planRows];
-          next[exists] = { ...next[exists], ...rowData };
-          return { ...prev, planRows: next };
-        });
-        showToast?.(
-          isLiveDb
-            ? 'Đã cập nhật tạm trên giao diện (chưa ghi đè dòng cũ trên Google Sheets).'
-            : 'Đã cập nhật dòng Plan ship.',
+        let prevRow = stateMeta.planRows.find((r) => r.id === rowData.id) || null;
+        if (!prevRow && originalSnapshot) {
+          const snapSku = String(originalSnapshot.sku || '').trim().toUpperCase();
+          const snapDn = String(originalSnapshot.dn || '').trim();
+          prevRow =
+            stateMeta.planRows.find(
+              (r) =>
+                String(r.sku || '').trim().toUpperCase() === snapSku &&
+                String(r.dn || '').trim() === snapDn,
+            ) || originalSnapshot;
+        }
+        if (!prevRow) {
+          showToast?.('Không tìm thấy dòng Plan ship cần sửa.');
+          return false;
+        }
+
+        const changeParts = buildPlanEditChangeParts(prevRow, rowData);
+        const mergedRemark = mergeRemarkForEdit(
+          prevRow.remark,
+          rowData.remark,
+          changeParts,
         );
+        const updatedClean = {
+          ...prevRow,
+          ...rowData,
+          remark: mergedRemark,
+        };
+        const updatedComputed = computePlanShipRow(updatedClean, a1Map);
+        const nextPkRows = generateCheckSheetRows([updatedComputed], a1Map, {});
+
+        if (isLiveDb) {
+          setIsAppending(true);
+          try {
+            const res = await updateOrderPackingRowOnSheet(syncConfig, {
+              originalMatch: {
+                sku: prevRow.sku,
+                dn: prevRow.dn,
+                shipDate: prevRow.shipDate,
+                qty: prevRow.qty,
+                country: prevRow.country,
+                forwarder: prevRow.forwarder,
+                remark: prevRow.remark,
+                rowNumber: prevRow.sheetRowNumber || 0,
+                expected: {
+                  shipDate: prevRow.shipDate || '',
+                  sku: prevRow.sku || '',
+                  qty: Number(prevRow.qty) || 0,
+                  dn: prevRow.dn || '',
+                  remark: prevRow.remark || '',
+                  country: prevRow.country || '',
+                  forwarder: prevRow.forwarder || '',
+                  ncuCu: prevRow.ncuCu || '',
+                },
+              },
+              forceOverwrite: Boolean(forceOverwrite),
+              updatedRow: {
+                shipDate: updatedClean.shipDate,
+                sku: updatedClean.sku,
+                qty: updatedClean.qty,
+                dn: updatedClean.dn,
+                remark: rowData.remark, // để backend tự merge với remark thực tế đang giữ lock!
+                country: updatedClean.country,
+                forwarder: updatedClean.forwarder,
+                ncuCu: updatedClean.ncuCu,
+              },
+              pkRows: nextPkRows.map((p) => ({
+                sku: p.sku,
+                dn: p.dn,
+                palletQty: p.palletQty,
+              })),
+              pkSheetName: columnMapping.pkDest?.sheetName || 'Check sheet PK',
+              columnMapping,
+              authToken,
+            });
+
+            const finalRemark =
+              res.mergedRemark !== undefined ? res.mergedRemark : mergedRemark;
+            setStateMeta((prev) => ({
+              ...prev,
+              pkOverrides: {},
+              planRows: prev.planRows.map((r) =>
+                r.id === rowData.id
+                  ? {
+                      ...updatedClean,
+                      remark: finalRemark,
+                      sheetRowNumber: res.planRowNumber || r.sheetRowNumber,
+                    }
+                  : r,
+              ),
+            }));
+
+            const pkInfo = res.pkResult || {};
+            const pkMsg = pkInfo.synced
+              ? ` · PK: ${pkInfo.action === 'expand' ? `chèn thêm ${pkInfo.inserted} dòng` : pkInfo.action === 'shrink' ? `xóa ${pkInfo.deleted} dòng thừa` : pkInfo.action === 'append' ? `nối ${pkInfo.inserted} dòng` : 'cập nhật tại chỗ'}`
+              : '';
+            showToast?.(
+              `Đã cập nhật dòng ${res.planRowNumber} trên Google Sheets${pkMsg}!`,
+            );
+
+            syncFromGoogleSheets({
+              silent: true,
+              wantA1: false,
+              wantPlan: true,
+              planMode: 'replace',
+              keepCheckOverrides: true,
+            });
+            return true;
+          } catch (err) {
+            if (err?.code === 'ROW_CONFLICT') {
+              return { ok: false, conflict: err.conflict || null };
+            }
+            console.error('Update Plan ship row on Google Sheets failed:', err);
+            if (!handleAuthError?.(err)) {
+              showToast?.(`Lỗi cập nhật Google Sheets: ${err?.message || err}`);
+            }
+            return false;
+          } finally {
+            setIsAppending(false);
+          }
+        }
+
+        // Offline mode: cập nhật cục bộ và tự chia lại pallet
+        setStateMeta((prev) => ({
+          ...prev,
+          planRows: prev.planRows.map((r) =>
+            r.id === rowData.id ? updatedClean : r,
+          ),
+        }));
+        showToast?.('Đã cập nhật dòng Plan ship và tính lại Check sheet PK.');
         return true;
       }
 
@@ -773,7 +877,184 @@ export function useOrderPackingStore(showToast, auth) {
         source: 'manual',
       });
     },
-    [requireAdmin, isLiveDb, appendFromDcShipment, showToast],
+    [
+      requireAdmin,
+      stateMeta.planRows,
+      a1Map,
+      isLiveDb,
+      syncConfig,
+      columnMapping,
+      authToken,
+      syncFromGoogleSheets,
+      handleAuthError,
+      appendFromDcShipment,
+      showToast,
+    ],
+  );
+
+  // ---------------- Master A1 CRUD (Admin only + Google Sheets DB sync) ----------------
+  const upsertA1Row = useCallback(
+    async (rowData, originalSnapshot = null, { forceOverwrite = false } = {}) => {
+      if (!requireAdmin()) return false;
+      const isEdit = Boolean(rowData.id);
+      const prevRow = isEdit
+        ? a1Rows.find((r) => r.id === rowData.id) ||
+          (originalSnapshot
+            ? a1Rows.find(
+                (r) =>
+                  normalizeSkuKey(r.sku) === normalizeSkuKey(originalSnapshot.sku),
+              ) || originalSnapshot
+            : null)
+        : null;
+
+      if (isEdit && !prevRow) {
+        showToast?.('Không tìm thấy SKU cần sửa trong Master A1.');
+        return false;
+      }
+
+      if (isLiveDb) {
+        setIsSavingA1(true);
+        try {
+          const res = await upsertA1RowOnSheet(syncConfig, {
+            mode: isEdit ? 'update' : 'create',
+            originalMatch: prevRow
+              ? {
+                  sku: prevRow.sku,
+                  rowNumber: prevRow.sheetRowNumber || 0,
+                  expected: {
+                    model: prevRow.model || '',
+                    sku: prevRow.sku || '',
+                    ct: Number(prevRow.ct) || 0,
+                    boxPerLayer: Number(prevRow.boxPerLayer) || 0,
+                    layerPerPallet: Number(prevRow.layerPerPallet) || 0,
+                    boxSize: prevRow.boxSize || '',
+                    palletSize: prevRow.palletSize || '',
+                    emptyBoxDim: prevRow.emptyBoxDim || '',
+                    lidDim: prevRow.lidDim || '',
+                    sleeveDim: prevRow.sleeveDim || '',
+                    cornerTop1Dim: prevRow.cornerTop1Dim || '',
+                    cornerTop2Dim: prevRow.cornerTop2Dim || '',
+                    cornerSideDim: prevRow.cornerSideDim || '',
+                  },
+                }
+              : {},
+            rowData,
+            authToken,
+            forceOverwrite: Boolean(forceOverwrite),
+          });
+          showToast?.(
+            isEdit
+              ? `Đã cập nhật SKU "${res.item.sku}" (dòng ${res.rowNumber}) trên Google Sheets!`
+              : `Đã thêm SKU "${res.item.sku}" vào dòng ${res.rowNumber} trên Google Sheets!`,
+          );
+          await syncFromGoogleSheets({
+            silent: true,
+            wantA1: true,
+            wantPlan: false,
+          });
+          return true;
+        } catch (err) {
+          if (err?.code === 'ROW_CONFLICT') {
+            return { ok: false, conflict: err.conflict || null };
+          }
+          console.error('Upsert A1 row failed:', err);
+          if (!handleAuthError?.(err)) {
+            showToast?.(`Lỗi lưu Master A1: ${err?.message || err}`);
+          }
+          return false;
+        } finally {
+          setIsSavingA1(false);
+        }
+      }
+
+      // Offline fallback
+      const key = normalizeSkuKey(rowData.sku);
+      if (!key) {
+        showToast?.('Vui lòng nhập mã SKU.');
+        return false;
+      }
+      setA1Rows((prev) => {
+        if (isEdit) {
+          return prev.map((r) =>
+            r.id === rowData.id ? { ...r, ...rowData } : r,
+          );
+        }
+        return [
+          ...prev,
+          { ...rowData, id: createRowId('a1'), tt: prev.length + 1 },
+        ];
+      });
+      showToast?.(`Đã lưu Master A1: ${rowData.sku}`);
+      return true;
+    },
+    [
+      requireAdmin,
+      a1Rows,
+      isLiveDb,
+      syncConfig,
+      authToken,
+      syncFromGoogleSheets,
+      handleAuthError,
+      showToast,
+    ],
+  );
+
+  const deleteA1Row = useCallback(
+    async (targetRow) => {
+      if (!requireAdmin()) return false;
+      const row =
+        typeof targetRow === 'string'
+          ? a1Rows.find((r) => r.id === targetRow)
+          : targetRow;
+      if (!row) {
+        showToast?.('Không tìm thấy SKU cần xóa.');
+        return false;
+      }
+
+      if (isLiveDb) {
+        setIsSavingA1(true);
+        try {
+          const res = await deleteA1RowOnSheet(syncConfig, {
+            targetMatch: {
+              sku: row.sku,
+              rowNumber: row.sheetRowNumber || 0,
+            },
+            authToken,
+          });
+          showToast?.(
+            `Đã xóa SKU "${res.deletedSku}" (dòng ${res.deletedRowNumber}) trên Google Sheets!`,
+          );
+          await syncFromGoogleSheets({
+            silent: true,
+            wantA1: true,
+            wantPlan: false,
+          });
+          return true;
+        } catch (err) {
+          console.error('Delete A1 row failed:', err);
+          if (!handleAuthError?.(err)) {
+            showToast?.(`Lỗi xóa Master A1: ${err?.message || err}`);
+          }
+          return false;
+        } finally {
+          setIsSavingA1(false);
+        }
+      }
+
+      setA1Rows((prev) => prev.filter((r) => r.id !== row.id));
+      showToast?.(`Đã xóa SKU "${row.sku}" khỏi Master A1.`);
+      return true;
+    },
+    [
+      requireAdmin,
+      a1Rows,
+      isLiveDb,
+      syncConfig,
+      authToken,
+      syncFromGoogleSheets,
+      handleAuthError,
+      showToast,
+    ],
   );
 
   // ---------------- Export Excel ----------------
@@ -816,6 +1097,7 @@ export function useOrderPackingStore(showToast, auth) {
     isExporting,
     isSyncing,
     isAppending,
+    isSavingA1,
     isSavingMapping,
     isLiveDb,
     canEdit,
@@ -834,6 +1116,7 @@ export function useOrderPackingStore(showToast, auth) {
     addOrUpdatePlanRow,
     deletePlanRow,
     updatePkField,
+    savePkRowEdit,
     resetPkOverride,
     upsertA1Row,
     deleteA1Row,

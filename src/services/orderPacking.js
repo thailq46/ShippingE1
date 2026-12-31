@@ -205,6 +205,135 @@ function isValidCalendarDate(iso) {
 }
 
 /**
+ * Chuẩn hóa (trim 2 đầu) và kiểm tra toàn diện dữ liệu khi Thêm/Sửa 1 SKU trong Master A1.
+ * Trả về: { ok, errors, value, boxPerPl, qtyPerPallet }
+ */
+export function validateAndNormalizeA1Input(
+  rawInput = {},
+  { existingSkuSet = null, currentSku = '' } = {},
+) {
+  const errors = {};
+
+  const parsePositiveIntField = (rawVal, label, maxLimit) => {
+    const cleaned = String(rawVal ?? '')
+      .replace(/[\s\u00A0,]+/g, '')
+      .trim();
+    if (!cleaned) return { ok: false, error: `Vui lòng nhập ${label}.` };
+    if (!/^-?\d+(\.\d+)?$/.test(cleaned)) {
+      return { ok: false, error: `${label} phải là chữ số hợp lệ.` };
+    }
+    const n = Number(cleaned);
+    if (!Number.isFinite(n)) return { ok: false, error: `${label} không hợp lệ.` };
+    if (n <= 0) return { ok: false, error: `${label} phải lớn hơn 0.` };
+    if (!Number.isInteger(n)) {
+      return { ok: false, error: `${label} phải là số nguyên.` };
+    }
+    if (n > maxLimit) {
+      return {
+        ok: false,
+        error: `${label} vượt quá giới hạn tối đa (${maxLimit.toLocaleString('en-US')}).`,
+      };
+    }
+    return { ok: true, value: n };
+  };
+
+  // 1. SKU (bắt buộc, không trùng, không khoảng trắng giữa, không formula injection)
+  const sku = trimCollapseText(rawInput.sku).toUpperCase();
+  const currentSkuKey = trimCollapseText(currentSku).toUpperCase();
+  if (!sku) {
+    errors.sku = 'Vui lòng nhập mã SKU.';
+  } else if (isFormulaInjection(sku)) {
+    errors.sku = 'SKU không được bắt đầu bằng =, +, - hoặc @.';
+  } else if (/\s/.test(sku)) {
+    errors.sku = 'SKU không được chứa khoảng trắng ở giữa.';
+  } else if (sku.length > 80) {
+    errors.sku = 'SKU quá dài (tối đa 80 ký tự).';
+  } else if (/^[\W_]+$/.test(sku)) {
+    errors.sku = 'SKU phải chứa chữ cái hoặc chữ số hợp lệ.';
+  } else if (
+    existingSkuSet &&
+    sku !== currentSkuKey &&
+    existingSkuSet.has(sku)
+  ) {
+    errors.sku = `Mã SKU "${sku}" đã tồn tại trong Master A1.`;
+  }
+
+  // 2. Model (tùy chọn)
+  const model = trimCollapseText(rawInput.model).toUpperCase();
+  if (model) {
+    if (isFormulaInjection(model)) {
+      errors.model = 'Model không được bắt đầu bằng =, +, - hoặc @.';
+    } else if (model.length > 40) {
+      errors.model = 'Model quá dài (tối đa 40 ký tự).';
+    }
+  }
+
+  // 3. CT / Box per layer / Layer per pallet
+  const ctRes = parsePositiveIntField(rawInput.ct, 'CT (pcs/hộp)', 100000);
+  const ct = ctRes.ok ? ctRes.value : 0;
+  if (!ctRes.ok) errors.ct = ctRes.error;
+
+  const bplRes = parsePositiveIntField(rawInput.boxPerLayer, 'Box / layer', 10000);
+  const boxPerLayer = bplRes.ok ? bplRes.value : 0;
+  if (!bplRes.ok) errors.boxPerLayer = bplRes.error;
+
+  const lppRes = parsePositiveIntField(rawInput.layerPerPallet, 'Layer / pallet', 1000);
+  const layerPerPallet = lppRes.ok ? lppRes.value : 0;
+  if (!lppRes.ok) errors.layerPerPallet = lppRes.error;
+
+  const boxPerPl = boxPerLayer * layerPerPallet;
+  const qtyPerPallet = boxPerPl * ct;
+  if (ct > 0 && boxPerLayer > 0 && layerPerPallet > 0 && qtyPerPallet > 10000000) {
+    errors.layerPerPallet = `Tổng Q'ty/pallet (${qtyPerPallet.toLocaleString('en-US')}) vượt ngưỡng an toàn (10,000,000).`;
+  }
+
+  // 4. Các trường kích thước (tùy chọn)
+  const cleanDimField = (key, label) => {
+    const val = trimCollapseText(rawInput[key]);
+    if (val) {
+      if (isFormulaInjection(val)) {
+        errors[key] = `${label} không được bắt đầu bằng =, +, - hoặc @.`;
+      } else if (val.length > 120) {
+        errors[key] = `${label} quá dài (tối đa 120 ký tự).`;
+      }
+    }
+    return val;
+  };
+
+  const palletSize = cleanDimField('palletSize', 'Pallet size');
+  const boxSize = cleanDimField('boxSize', 'Box size');
+  const emptyBoxDim = cleanDimField('emptyBoxDim', 'Thùng trống');
+  const lidDim = cleanDimField('lidDim', 'Nắp');
+  const sleeveDim = cleanDimField('sleeveDim', 'Quây');
+  const cornerTop1Dim = cleanDimField('cornerTop1Dim', 'Nẹp góc trên 1');
+  const cornerTop2Dim = cleanDimField('cornerTop2Dim', 'Nẹp góc trên 2');
+  const cornerSideDim = cleanDimField('cornerSideDim', 'Nẹp góc cạnh');
+
+  return {
+    ok: Object.keys(errors).length === 0,
+    errors,
+    boxPerPl,
+    qtyPerPallet,
+    value: {
+      ...(rawInput.id ? { id: rawInput.id } : {}),
+      model,
+      sku,
+      ct,
+      boxPerLayer,
+      layerPerPallet,
+      palletSize,
+      boxSize,
+      emptyBoxDim,
+      lidDim,
+      sleeveDim,
+      cornerTop1Dim,
+      cornerTop2Dim,
+      cornerSideDim,
+    },
+  };
+}
+
+/**
  * Chuẩn hóa (trim 2 đầu) và kiểm tra toàn bộ các trường nhập liệu khi thêm/sửa 1 dòng Plan ship.
  * Trả về: { ok, errors: Record<field, string>, warnings: Record<field, string>, value }
  */
@@ -327,8 +456,8 @@ export function validateAndNormalizePlanRowInput(rawInput, { existingDnSet = nul
   if (remark) {
     if (isFormulaInjection(remark)) {
       errors.remark = 'REMARK không được bắt đầu bằng =, +, - hoặc @.';
-    } else if (remark.length > 200) {
-      errors.remark = 'REMARK quá dài (tối đa 200 ký tự).';
+    } else if (remark.length > 500) {
+      errors.remark = 'REMARK quá dài (tối đa 500 ký tự).';
     }
   }
 
@@ -348,6 +477,100 @@ export function validateAndNormalizePlanRowInput(rawInput, { existingDnSet = nul
       remark,
     },
   };
+}
+
+/**
+ * So sánh dòng Plan ship cũ và mới để tạo danh sách ghi chú thay đổi ngắn gọn.
+ */
+export function buildPlanEditChangeParts(prevRow = {}, nextRow = {}) {
+  const parts = [];
+  const prevQty = Number(prevRow.qty) || 0;
+  const nextQty = Number(nextRow.qty) || 0;
+  if (prevQty !== nextQty) {
+    parts.push(`SL: ${prevQty}→${nextQty}`);
+  }
+  const prevDate = trimCollapseText(prevRow.shipDate);
+  const nextDate = trimCollapseText(nextRow.shipDate);
+  if (prevDate !== nextDate) {
+    parts.push(`Ngày: ${formatShortDate(prevDate) || 'trống'}→${formatShortDate(nextDate) || 'trống'}`);
+  }
+  const prevSku = trimCollapseText(prevRow.sku).toUpperCase();
+  const nextSku = trimCollapseText(nextRow.sku).toUpperCase();
+  if (prevSku !== nextSku) {
+    parts.push(`SKU: ${prevSku || 'trống'}→${nextSku || 'trống'}`);
+  }
+  const prevDn = trimCollapseText(prevRow.dn);
+  const nextDn = trimCollapseText(nextRow.dn);
+  if (prevDn !== nextDn) {
+    parts.push(`DN: ${prevDn || 'trống'}→${nextDn || 'trống'}`);
+  }
+  const prevCountry = trimCollapseText(prevRow.country).toUpperCase();
+  const nextCountry = trimCollapseText(nextRow.country).toUpperCase();
+  if (prevCountry !== nextCountry) {
+    parts.push(`CT: ${prevCountry || 'trống'}→${nextCountry || 'trống'}`);
+  }
+  const prevFwd = trimCollapseText(prevRow.forwarder);
+  const nextFwd = trimCollapseText(nextRow.forwarder);
+  if (prevFwd !== nextFwd) {
+    parts.push(`FWD: ${prevFwd || 'trống'}→${nextFwd || 'trống'}`);
+  }
+  const prevType = trimCollapseText(prevRow.ncuCu).toUpperCase();
+  const nextType = trimCollapseText(nextRow.ncuCu).toUpperCase();
+  if (prevType !== nextType) {
+    parts.push(`Loại: ${prevType || 'trống'}→${nextType || 'trống'}`);
+  }
+  return parts;
+}
+
+/**
+ * Khi có thay đổi QTY / Ngày / SKU / DN / ... -> giữ nguyên Remark gốc và nối tiếp thẻ `[Sửa ...]`.
+ * Khi KHÔNG thay đổi trường nào khác (chỉ sửa/xóa trực tiếp ô Remark) -> ghi Y NGUYÊN nội dung người dùng nhập/xóa.
+ */
+export function mergeRemarkForEdit(existingRemark, userRemarkInput, changeParts = [], maxLen = 500) {
+  const existing = trimCollapseText(existingRemark);
+  const userText = trimCollapseText(userRemarkInput);
+  const cleanedUserText =
+    userText.replace(/[\s|;,\-–—]+/g, '') === '' ? '' : userText;
+  const changes = Array.isArray(changeParts) ? changeParts : [];
+
+  if (changes.length === 0) {
+    return cleanedUserText.slice(0, maxLen);
+  }
+
+  const noteText = `[Sửa ${changes.join('; ')}]`;
+
+  let base = '';
+  if (!existing) {
+    base = cleanedUserText;
+  } else if (!cleanedUserText || cleanedUserText === existing) {
+    base = existing;
+  } else if (cleanedUserText.startsWith(existing)) {
+    const suffix = cleanedUserText
+      .slice(existing.length)
+      .replace(/^[\s|;,\-–—]+/, '')
+      .trim();
+    base = suffix ? `${existing} | ${suffix}` : existing;
+  } else if (cleanedUserText.includes(existing)) {
+    base = cleanedUserText;
+  } else {
+    base = `${existing} | ${cleanedUserText}`;
+  }
+
+  let result = base ? `${base} | ${noteText}` : noteText;
+
+  if (result.length > maxLen) {
+    const firstSep = result.indexOf(' | ');
+    const head = firstSep > 0 ? result.slice(0, firstSep) : '';
+    if (head && noteText && head.length + noteText.length + 10 <= maxLen) {
+      result = `${head} | ... | ${noteText}`;
+    } else if (noteText && noteText.length + 4 <= maxLen) {
+      const remain = maxLen - noteText.length - 6;
+      result = `${result.slice(0, Math.max(0, remain)).trim()}… | ${noteText}`;
+    } else {
+      result = result.slice(0, maxLen);
+    }
+  }
+  return result;
 }
 
 /**
@@ -526,6 +749,73 @@ export function computeCheckSheetBoxMetrics(palletQty, ct, boxPerLayer, forwarde
   };
 }
 
+export const PK_REMARK_MAX_LEN = 50;
+export const PK_PALLET_QTY_MAX = 1000000;
+
+/**
+ * Kiểm tra & chuẩn hóa (trim 2 đầu) dữ liệu khi sửa 2 cột Remark và SL Pallet (O) trên Check sheet PK.
+ * Trả về { ok, errors, warnings, value: { remark, palletQty }, isSameAsOriginal }.
+ */
+export function validateAndNormalizePkEdit(
+  rawInput = {},
+  { qtyPerFullPL = 0, originalPalletQty = 0, planRemark = '' } = {},
+) {
+  const errors = {};
+  const warnings = {};
+
+  // 1. Remark (tối đa 50 ký tự, cho phép rỗng)
+  const remark = trimCollapseText(rawInput.remark);
+  if (remark) {
+    if (isFormulaInjection(remark)) {
+      errors.remark = 'Remark không được bắt đầu bằng =, +, - hoặc @.';
+    } else if (remark.length > PK_REMARK_MAX_LEN) {
+      errors.remark = `Remark tối đa ${PK_REMARK_MAX_LEN} ký tự (hiện tại ${remark.length} ký tự).`;
+    }
+  }
+
+  // 2. SL Pallet (O)
+  const qtyRaw = String(rawInput.palletQty ?? '')
+    .replace(/[\s\u00A0,]+/g, '')
+    .trim();
+  let palletQty = 0;
+  if (!qtyRaw) {
+    errors.palletQty = 'Vui lòng nhập SL Pallet (O).';
+  } else if (!/^-?\d+(\.\d+)?$/.test(qtyRaw)) {
+    errors.palletQty = 'SL Pallet (O) phải là chữ số hợp lệ (VD: 1140).';
+  } else {
+    const parsed = Number(qtyRaw);
+    if (!Number.isFinite(parsed)) {
+      errors.palletQty = 'SL Pallet (O) không hợp lệ.';
+    } else if (parsed <= 0) {
+      errors.palletQty = 'SL Pallet (O) phải lớn hơn 0.';
+    } else if (!Number.isInteger(parsed)) {
+      errors.palletQty = 'SL Pallet (O) phải là số nguyên (không nhập số thập phân).';
+    } else if (parsed > PK_PALLET_QTY_MAX) {
+      errors.palletQty = `SL Pallet (O) vượt quá giới hạn tối đa (${PK_PALLET_QTY_MAX.toLocaleString('en-US')}).`;
+    } else if (Number(qtyPerFullPL) > 0 && parsed > Number(qtyPerFullPL)) {
+      errors.palletQty = `SL Pallet (${parsed.toLocaleString('en-US')}) vượt quá quy cách Full Pallet (${Number(qtyPerFullPL).toLocaleString('en-US')} pcs/PL).`;
+    } else {
+      palletQty = parsed;
+      if (Number(qtyPerFullPL) <= 0) {
+        warnings.palletQty = 'SKU chưa có quy cách Master A1 để đối chiếu sức chứa Full Pallet.';
+      }
+    }
+  }
+
+  const isSameAsOriginal =
+    Object.keys(errors).length === 0 &&
+    palletQty === Number(originalPalletQty) &&
+    remark === trimCollapseText(planRemark);
+
+  return {
+    ok: Object.keys(errors).length === 0,
+    errors,
+    warnings,
+    value: { remark, palletQty },
+    isSameAsOriginal,
+  };
+}
+
 /**
  * Sinh toàn bộ danh sách dòng Check sheet PK từ Plan ship + Master A1 + manual overrides
  */
@@ -591,11 +881,18 @@ export function generateCheckSheetRows(computedPlanRows, a1Map, overridesMap = {
         qtyPerFullPL: plan.qtyPerFullPL,
         palletQty,
         originalPalletQty: part.qty,
+        hasManualRemark: saved.manualRemark !== undefined,
         isQtyOverridden:
           saved.palletQtyOverride !== undefined &&
           saved.palletQtyOverride !== '' &&
           saved.palletQtyOverride !== null &&
           Number(saved.palletQtyOverride) !== Number(part.qty),
+        isRowOverridden:
+          (saved.palletQtyOverride !== undefined &&
+            saved.palletQtyOverride !== '' &&
+            saved.palletQtyOverride !== null &&
+            Number(saved.palletQtyOverride) !== Number(part.qty)) ||
+          saved.manualRemark !== undefined,
         emptyBoxes,
         filledBoxes,
         totalBoxes,
@@ -1211,7 +1508,17 @@ export function normalizeColumnMapping(input) {
  */
 export function parseDcShipmentFile(arrayBuffer, fileName = '', columnMapping = null) {
   const mapping = normalizeColumnMapping(columnMapping);
-  const wb = XLSX.read(arrayBuffer, { type: 'array', cellDates: false });
+  // Bỏ qua formula/style/HTML/format/VBA vì chỉ đọc giá trị thô -> nhanh hơn & nhẹ RAM hơn rất nhiều cho file .xlsm lớn
+  const wb = XLSX.read(arrayBuffer, {
+    type: 'array',
+    cellDates: false,
+    cellFormula: false,
+    cellHTML: false,
+    cellStyles: false,
+    cellText: false,
+    cellNF: false,
+    bookVBA: false,
+  });
   const sheetNames = wb.SheetNames || [];
   const preferredSheet =
     findSheetByNames(sheetNames, ['shippingplan', 'shipmentplan', 'shipment']) ||

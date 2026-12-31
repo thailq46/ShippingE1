@@ -4,13 +4,15 @@ import {
   EyeOff,
   KeyRound,
   Loader2,
+  Lock,
   LogIn,
   LogOut,
   ShieldCheck,
+  User,
   UserPlus,
   Users,
 } from 'lucide-react';
-import {useEffect, useState} from 'react';
+import {useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {Modal} from '../common/Modal';
 
 export function formatRemainingTime(totalSec) {
@@ -44,11 +46,36 @@ export function LoginModal({open, auth, onClose, showToast}) {
   });
   const [creatingUser, setCreatingUser] = useState(false);
 
+  // Sliding underline ink bar for Antd-style tabs
+  const tabsBarRef = useRef(null);
+  const tabBtnRefs = useRef({});
+  const [inkStyle, setInkStyle] = useState({left: 0, width: 0, ready: false});
+
   useEffect(() => {
     if (!open) return;
     setErrorMsg('');
     setTab('account');
   }, [open]);
+
+  useLayoutEffect(() => {
+    if (!open || !auth.isAuthenticated) return undefined;
+    const updateInk = () => {
+      const btn = tabBtnRefs.current[tab];
+      if (!btn) return;
+      setInkStyle({
+        left: btn.offsetLeft,
+        width: btn.offsetWidth,
+        ready: true,
+      });
+    };
+    updateInk();
+    const raf = window.requestAnimationFrame(updateInk);
+    window.addEventListener('resize', updateInk);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.removeEventListener('resize', updateInk);
+    };
+  }, [open, auth.isAuthenticated, auth.isAdmin, tab]);
 
   useEffect(() => {
     if (!open || !auth.isAdmin || tab !== 'users') return;
@@ -172,65 +199,77 @@ export function LoginModal({open, auth, onClose, showToast}) {
       <Modal
         id="auth-login-modal"
         open={open}
-        title="Đăng nhập hệ thống (JWT · 10 phút)"
+        title="Đăng nhập hệ thống"
+        boxClassName="auth-login-modal-box"
         onClose={onClose}
         footer={
           <>
-            <button type="button" className="btn" onClick={onClose}>
+            <button type="button" className="btn auth-login-btn" onClick={onClose}>
               Đóng
             </button>
             <button
               type="submit"
               form="auth-login-form"
-              className="btn btn-primary"
+              className="btn btn-primary auth-login-btn auth-login-submit"
               disabled={auth.isLoggingIn}
             >
               {auth.isLoggingIn ? (
-                <Loader2 size={15} className="op-spin" />
+                <Loader2 size={16} className="op-spin" />
               ) : (
-                <LogIn size={15} />
+                <LogIn size={16} />
               )}
-              Đăng nhập
+              {auth.isLoggingIn ? 'Đang đăng nhập...' : 'Đăng nhập'}
             </button>
           </>
         }
       >
-        <form id="auth-login-form" className="auth-form" onSubmit={handleLoginSubmit}>
-          <div className="auth-info-banner">
-            <ShieldCheck size={16} />
+        <form
+          id="auth-login-form"
+          className="auth-form auth-login-form"
+          onSubmit={handleLoginSubmit}
+        >
+          <div className="auth-info-banner auth-login-banner">
+            <span className="auth-login-banner-icon" aria-hidden="true">
+              <ShieldCheck size={18} />
+            </span>
             <span>
-              Tài khoản <strong>Admin</strong> được phép thêm/sửa/xóa dòng trên các
-              sheet Order Packing và tùy chỉnh mapping cột. Người chưa đăng nhập vẫn
-              tạo Order Packing từ <strong>file DC</strong> bình thường.
+              Tài khoản <strong>Admin</strong> được thêm/sửa/xóa dữ liệu trên{' '}
+              <strong>Order Packing</strong> &amp; <strong>Master A1</strong>.
+              Người chưa đăng nhập vẫn tạo Order Packing từ <strong>file DC</strong>{' '}
+              và tùy chỉnh mapping cột bình thường.
             </span>
           </div>
 
           {errorMsg && <div className="auth-error-box">{errorMsg}</div>}
 
-          <div className="op-form-field">
+          <div className="op-form-field auth-login-field">
             <label className="op-form-label" htmlFor="auth-username">
               Tên đăng nhập
             </label>
-            <input
-              id="auth-username"
-              type="text"
-              className="op-form-input"
-              placeholder="VD: V1584553"
-              autoComplete="username"
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-            />
+            <div className="auth-input-wrap">
+              <User size={16} className="auth-input-icon" aria-hidden="true" />
+              <input
+                id="auth-username"
+                type="text"
+                className="op-form-input auth-input-lg"
+                placeholder="VD: V1584553"
+                autoComplete="username"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+              />
+            </div>
           </div>
 
-          <div className="op-form-field">
+          <div className="op-form-field auth-login-field">
             <label className="op-form-label" htmlFor="auth-password">
               Mật khẩu
             </label>
-            <div className="auth-pwd-wrap">
+            <div className="auth-input-wrap auth-pwd-wrap">
+              <Lock size={16} className="auth-input-icon" aria-hidden="true" />
               <input
                 id="auth-password"
                 type={showPwd ? 'text' : 'password'}
-                className="op-form-input"
+                className="op-form-input auth-input-lg"
                 placeholder="Nhập mật khẩu"
                 autoComplete="current-password"
                 value={password}
@@ -242,7 +281,7 @@ export function LoginModal({open, auth, onClose, showToast}) {
                 aria-label={showPwd ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
                 onClick={() => setShowPwd((v) => !v)}
               >
-                {showPwd ? <EyeOff size={15} /> : <Eye size={15} />}
+                {showPwd ? <EyeOff size={17} /> : <Eye size={17} />}
               </button>
             </div>
           </div>
@@ -256,7 +295,7 @@ export function LoginModal({open, auth, onClose, showToast}) {
       id="auth-account-modal"
       open={open}
       title="Tài khoản & Phiên đăng nhập"
-      boxClassName={tab === 'users' ? 'op-dc-modal-box' : ''}
+      boxClassName="auth-account-modal-box"
       onClose={onClose}
       footer={
         <>
@@ -278,9 +317,21 @@ export function LoginModal({open, auth, onClose, showToast}) {
         </>
       }
     >
-      <div className="auth-tabs">
+      <div
+        ref={tabsBarRef}
+        className="auth-tabs"
+        role="tablist"
+        aria-label="Cài đặt tài khoản"
+      >
         <button
+          ref={(el) => {
+            tabBtnRefs.current.account = el;
+          }}
+          id="auth-tab-account"
           type="button"
+          role="tab"
+          aria-selected={tab === 'account'}
+          aria-controls="auth-tabpanel-account"
           className={`auth-tab${tab === 'account' ? ' is-active' : ''}`}
           onClick={() => setTab('account')}
         >
@@ -288,7 +339,14 @@ export function LoginModal({open, auth, onClose, showToast}) {
           Phiên hiện tại
         </button>
         <button
+          ref={(el) => {
+            tabBtnRefs.current.password = el;
+          }}
+          id="auth-tab-password"
           type="button"
+          role="tab"
+          aria-selected={tab === 'password'}
+          aria-controls="auth-tabpanel-password"
           className={`auth-tab${tab === 'password' ? ' is-active' : ''}`}
           onClick={() => setTab('password')}
         >
@@ -297,7 +355,14 @@ export function LoginModal({open, auth, onClose, showToast}) {
         </button>
         {auth.isAdmin && (
           <button
+            ref={(el) => {
+              tabBtnRefs.current.users = el;
+            }}
+            id="auth-tab-users"
             type="button"
+            role="tab"
+            aria-selected={tab === 'users'}
+            aria-controls="auth-tabpanel-users"
             className={`auth-tab${tab === 'users' ? ' is-active' : ''}`}
             onClick={() => setTab('users')}
           >
@@ -305,180 +370,196 @@ export function LoginModal({open, auth, onClose, showToast}) {
             Quản lý tài khoản
           </button>
         )}
+        <span
+          className={`auth-tabs-ink-bar${inkStyle.ready ? ' is-ready' : ''}`}
+          style={{
+            transform: `translateX(${inkStyle.left}px)`,
+            width: `${inkStyle.width}px`,
+          }}
+          aria-hidden="true"
+        />
       </div>
 
-      {tab === 'account' && (
-        <div className="auth-profile-card">
-          <div className="auth-profile-row">
-            <span>Tên hiển thị</span>
-            <strong>{auth.user?.displayName}</strong>
+      <div
+        key={tab}
+        id={`auth-tabpanel-${tab}`}
+        role="tabpanel"
+        aria-labelledby={`auth-tab-${tab}`}
+        className="auth-tab-panel"
+      >
+        {tab === 'account' && (
+          <div className="auth-profile-card">
+            <div className="auth-profile-row">
+              <span>Tên hiển thị</span>
+              <strong>{auth.user?.displayName}</strong>
+            </div>
+            <div className="auth-profile-row">
+              <span>Username</span>
+              <code>{auth.user?.username}</code>
+            </div>
+            <div className="auth-profile-row">
+              <span>Quyền hạn</span>
+              <span
+                className={`op-badge ${auth.isAdmin ? 'op-badge-full' : 'op-badge-info'}`}
+              >
+                {auth.isAdmin ? 'Admin (Toàn quyền chỉnh sửa)' : 'User (Chỉ tạo từ file DC)'}
+              </span>
+            </div>
+            <div className="auth-profile-row">
+              <span>Token JWT còn lại</span>
+              <span
+                className={`auth-timer-pill${auth.remainingSec <= 120 ? ' is-warn' : ''}`}
+              >
+                <Clock size={12} />
+                {formatRemainingTime(auth.remainingSec)}
+              </span>
+            </div>
           </div>
-          <div className="auth-profile-row">
-            <span>Username</span>
-            <code>{auth.user?.username}</code>
-          </div>
-          <div className="auth-profile-row">
-            <span>Quyền hạn</span>
-            <span
-              className={`op-badge ${auth.isAdmin ? 'op-badge-full' : 'op-badge-info'}`}
-            >
-              {auth.isAdmin ? 'Admin (Toàn quyền chỉnh sửa)' : 'User (Chỉ tạo từ file DC)'}
-            </span>
-          </div>
-          <div className="auth-profile-row">
-            <span>Token JWT còn lại</span>
-            <span
-              className={`auth-timer-pill${auth.remainingSec <= 120 ? ' is-warn' : ''}`}
-            >
-              <Clock size={12} />
-              {formatRemainingTime(auth.remainingSec)}
-            </span>
-          </div>
-        </div>
-      )}
+        )}
 
-      {tab === 'password' && (
-        <form className="auth-form" onSubmit={handleChangePassword}>
-          <div className="op-form-field">
-            <label className="op-form-label">Mật khẩu hiện tại</label>
-            <input
-              type="password"
-              className="op-form-input"
-              value={oldPassword}
-              onChange={(e) => setOldPassword(e.target.value)}
-            />
-          </div>
-          <div className="op-form-field">
-            <label className="op-form-label">Mật khẩu mới (≥ 6 ký tự)</label>
-            <input
-              type="password"
-              className="op-form-input"
-              value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
-            />
-          </div>
-          <div className="op-form-field">
-            <label className="op-form-label">Nhập lại mật khẩu mới</label>
-            <input
-              type="password"
-              className="op-form-input"
-              value={confirmPassword}
-              onChange={(e) => setConfirmPassword(e.target.value)}
-            />
-          </div>
-          <div style={{display: 'flex', justifyContent: 'flex-end'}}>
-            <button type="submit" className="btn btn-primary btn-sm" disabled={pwdSaving}>
-              {pwdSaving && <Loader2 size={14} className="op-spin" />}
-              Cập nhật mật khẩu
-            </button>
-          </div>
-        </form>
-      )}
-
-      {tab === 'users' && auth.isAdmin && (
-        <div className="auth-users-wrap">
-          <form className="auth-create-user-form" onSubmit={handleCreateUser}>
-            <input
-              type="text"
-              className="op-form-input"
-              placeholder="username"
-              value={newUserForm.username}
-              onChange={(e) =>
-                setNewUserForm((f) => ({...f, username: e.target.value}))
-              }
-            />
-            <input
-              type="text"
-              className="op-form-input"
-              placeholder="Tên hiển thị"
-              value={newUserForm.displayName}
-              onChange={(e) =>
-                setNewUserForm((f) => ({...f, displayName: e.target.value}))
-              }
-            />
-            <input
-              type="password"
-              className="op-form-input"
-              placeholder="Mật khẩu (≥6)"
-              value={newUserForm.password}
-              onChange={(e) =>
-                setNewUserForm((f) => ({...f, password: e.target.value}))
-              }
-            />
-            <select
-              className="op-form-input"
-              value={newUserForm.role}
-              onChange={(e) => setNewUserForm((f) => ({...f, role: e.target.value}))}
-            >
-              <option value="user">User</option>
-              <option value="admin">Admin</option>
-            </select>
-            <button type="submit" className="btn btn-primary btn-sm" disabled={creatingUser}>
-              <UserPlus size={14} />
-              Thêm
-            </button>
+        {tab === 'password' && (
+          <form className="auth-form auth-pwd-panel" onSubmit={handleChangePassword}>
+            <div className="op-form-field">
+              <label className="op-form-label">Mật khẩu hiện tại</label>
+              <input
+                type="password"
+                className="op-form-input"
+                value={oldPassword}
+                onChange={(e) => setOldPassword(e.target.value)}
+              />
+            </div>
+            <div className="op-form-field">
+              <label className="op-form-label">Mật khẩu mới (≥ 6 ký tự)</label>
+              <input
+                type="password"
+                className="op-form-input"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+              />
+            </div>
+            <div className="op-form-field">
+              <label className="op-form-label">Nhập lại mật khẩu mới</label>
+              <input
+                type="password"
+                className="op-form-input"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+              />
+            </div>
+            <div style={{display: 'flex', justifyContent: 'flex-end'}}>
+              <button type="submit" className="btn btn-primary btn-sm" disabled={pwdSaving}>
+                {pwdSaving && <Loader2 size={14} className="op-spin" />}
+                Cập nhật mật khẩu
+              </button>
+            </div>
           </form>
+        )}
 
-          {usersLoading ? (
-            <div style={{padding: 20, textAlign: 'center'}}>
-              <Loader2 size={18} className="op-spin" />
-            </div>
-          ) : (
-            <div className="op-dc-map-table-wrap">
-              <table className="op-dc-map-table">
-                <thead>
-                  <tr>
-                    <th>Username</th>
-                    <th>Tên hiển thị</th>
-                    <th>Quyền</th>
-                    <th>Trạng thái</th>
-                    <th style={{textAlign: 'center'}}>Thao tác</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {usersList.map((u) => (
-                    <tr key={u.userId || u.username}>
-                      <td>
-                        <code>{u.username}</code>
-                      </td>
-                      <td>{u.displayName}</td>
-                      <td>
-                        <span
-                          className={`op-badge ${u.role === 'admin' ? 'op-badge-full' : 'op-badge-info'}`}
-                        >
-                          {u.role}
-                        </span>
-                      </td>
-                      <td>
-                        <span
-                          className={`op-badge ${u.status === 'active' ? 'op-badge-full' : 'op-badge-error'}`}
-                        >
-                          {u.status === 'active' ? 'Hoạt động' : 'Đã khóa'}
-                        </span>
-                      </td>
-                      <td style={{textAlign: 'center'}}>
-                        {u.username !== auth.user?.username ? (
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            onClick={() => handleToggleUserStatus(u)}
-                          >
-                            {u.status === 'active' ? 'Khóa' : 'Mở khóa'}
-                          </button>
-                        ) : (
-                          <span style={{fontSize: 11, color: 'var(--text-muted)'}}>
-                            Đang dùng
-                          </span>
-                        )}
-                      </td>
+        {tab === 'users' && auth.isAdmin && (
+          <div className="auth-users-wrap">
+            <form className="auth-create-user-form" onSubmit={handleCreateUser}>
+              <input
+                type="text"
+                className="op-form-input"
+                placeholder="username"
+                value={newUserForm.username}
+                onChange={(e) =>
+                  setNewUserForm((f) => ({...f, username: e.target.value}))
+                }
+              />
+              <input
+                type="text"
+                className="op-form-input"
+                placeholder="Tên hiển thị"
+                value={newUserForm.displayName}
+                onChange={(e) =>
+                  setNewUserForm((f) => ({...f, displayName: e.target.value}))
+                }
+              />
+              <input
+                type="password"
+                className="op-form-input"
+                placeholder="Mật khẩu (≥6)"
+                value={newUserForm.password}
+                onChange={(e) =>
+                  setNewUserForm((f) => ({...f, password: e.target.value}))
+                }
+              />
+              <select
+                className="op-form-input"
+                value={newUserForm.role}
+                onChange={(e) => setNewUserForm((f) => ({...f, role: e.target.value}))}
+              >
+                <option value="user">User</option>
+                <option value="admin">Admin</option>
+              </select>
+              <button type="submit" className="btn btn-primary btn-sm" disabled={creatingUser}>
+                <UserPlus size={14} />
+                Thêm
+              </button>
+            </form>
+
+            {usersLoading ? (
+              <div style={{padding: 20, textAlign: 'center'}}>
+                <Loader2 size={18} className="op-spin" />
+              </div>
+            ) : (
+              <div className="op-dc-map-table-wrap">
+                <table className="op-dc-map-table">
+                  <thead>
+                    <tr>
+                      <th>Username</th>
+                      <th>Tên hiển thị</th>
+                      <th>Quyền</th>
+                      <th>Trạng thái</th>
+                      <th style={{textAlign: 'center'}}>Thao tác</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-      )}
+                  </thead>
+                  <tbody>
+                    {usersList.map((u) => (
+                      <tr key={u.userId || u.username}>
+                        <td>
+                          <code>{u.username}</code>
+                        </td>
+                        <td>{u.displayName}</td>
+                        <td>
+                          <span
+                            className={`op-badge ${u.role === 'admin' ? 'op-badge-full' : 'op-badge-info'}`}
+                          >
+                            {u.role}
+                          </span>
+                        </td>
+                        <td>
+                          <span
+                            className={`op-badge ${u.status === 'active' ? 'op-badge-full' : 'op-badge-error'}`}
+                          >
+                            {u.status === 'active' ? 'Hoạt động' : 'Đã khóa'}
+                          </span>
+                        </td>
+                        <td style={{textAlign: 'center'}}>
+                          {u.username !== auth.user?.username ? (
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              onClick={() => handleToggleUserStatus(u)}
+                            >
+                              {u.status === 'active' ? 'Khóa' : 'Mở khóa'}
+                            </button>
+                          ) : (
+                            <span style={{fontSize: 11, color: 'var(--text-muted)'}}>
+                              Đang dùng
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
     </Modal>
   );
 }

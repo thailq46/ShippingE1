@@ -55,7 +55,6 @@ export function DcShipmentImportModal({
   existingPlanRows,
   isLiveDb,
   isAppending,
-  canEdit = false,
   columnMapping,
   columnMappingMeta,
   isSavingMapping,
@@ -65,7 +64,11 @@ export function DcShipmentImportModal({
 }) {
   const fileRef = useRef(null);
   const rawFilesRef = useRef([]); // lưu mảng { name, buffer } để re-parse khi đổi mapping
+  const workerRef = useRef(null);
+  const workerSeqRef = useRef(1);
+  const pendingWorkerRef = useRef(new Map());
   const [parsing, setParsing] = useState(false);
+  const [parseProgress, setParseProgress] = useState(null); // { current, total, fileName }
   const [loadedFiles, setLoadedFiles] = useState([]); // array of parseDcShipmentFile results
   const [selectedDates, setSelectedDates] = useState([]);
   const [showPastDates, setShowPastDates] = useState(false);
@@ -84,6 +87,65 @@ export function DcShipmentImportModal({
   useEffect(() => {
     setDraftMapping(activeMapping);
   }, [activeMapping]);
+
+  useEffect(() => {
+    const pending = pendingWorkerRef.current;
+    return () => {
+      if (workerRef.current) {
+        workerRef.current.terminate();
+        workerRef.current = null;
+      }
+      pending.forEach((p) => p.reject(new Error('Đã đóng hộp thoại import.')));
+      pending.clear();
+    };
+  }, []);
+
+  const parseOneFileAsync = async (entry, mappingToUse) => {
+    if (typeof Worker !== 'undefined') {
+      if (!workerRef.current) {
+        const w = new Worker(
+          new URL('../../workers/dcShipmentParser.worker.js', import.meta.url),
+          { type: 'module' },
+        );
+        w.onmessage = (event) => {
+          const { id, ok, result, error } = event.data || {};
+          const slot = pendingWorkerRef.current.get(id);
+          if (!slot) return;
+          pendingWorkerRef.current.delete(id);
+          if (ok) slot.resolve(result);
+          else slot.reject(new Error(error || 'Không đọc được file Shipment DC.'));
+        };
+        w.onerror = () => {
+          pendingWorkerRef.current.forEach((p) =>
+            p.reject(new Error('Worker đọc file Excel gặp lỗi.')),
+          );
+          pendingWorkerRef.current.clear();
+          w.terminate();
+          workerRef.current = null;
+        };
+        workerRef.current = w;
+      }
+
+      const id = workerSeqRef.current++;
+      // Clone để transfer zero-copy sang worker mà vẫn giữ nguyên buffer gốc trong rawFilesRef khi re-parse
+      const transferableBuffer = entry.buffer.slice(0);
+      return new Promise((resolve, reject) => {
+        pendingWorkerRef.current.set(id, { resolve, reject });
+        workerRef.current.postMessage(
+          {
+            id,
+            arrayBuffer: transferableBuffer,
+            fileName: entry.name,
+            columnMapping: mappingToUse,
+          },
+          [transferableBuffer],
+        );
+      });
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return parseDcShipmentFile(entry.buffer, entry.name, mappingToUse);
+  };
 
   const todayIso = useMemo(() => getTodayIso(), []);
   const nextWeek = useMemo(() => getNextWeekRange(new Date()), []);
@@ -143,10 +205,16 @@ export function DcShipmentImportModal({
     [dateSummaries],
   );
 
-  const runParseBuffers = (entries, mappingToUse) => {
+  const runParseBuffers = async (entries, mappingToUse) => {
     const results = [];
-    for (const entry of entries) {
-      const parsed = parseDcShipmentFile(entry.buffer, entry.name, mappingToUse);
+    for (let i = 0; i < entries.length; i += 1) {
+      const entry = entries[i];
+      setParseProgress({
+        current: i + 1,
+        total: entries.length,
+        fileName: entry.name,
+      });
+      const parsed = await parseOneFileAsync(entry, mappingToUse);
       results.push(parsed);
     }
     setLoadedFiles(results);
@@ -181,8 +249,13 @@ export function DcShipmentImportModal({
 
   const parseFiles = async (fileList) => {
     const files = [...(fileList || [])];
-    if (!files.length) return;
+    if (!files.length || parsing) return;
     setParsing(true);
+    setParseProgress({
+      current: 1,
+      total: files.length,
+      fileName: files[0].name,
+    });
     try {
       const entries = [];
       for (const file of files) {
@@ -190,12 +263,13 @@ export function DcShipmentImportModal({
         entries.push({name: file.name, buffer});
       }
       rawFilesRef.current = entries;
-      runParseBuffers(entries, activeMapping);
+      await runParseBuffers(entries, activeMapping);
     } catch (err) {
       console.error('DC Shipment parse error:', err);
       showToast?.(`Lỗi đọc file Shipment DC: ${err?.message || err}`);
     } finally {
       setParsing(false);
+      setParseProgress(null);
     }
   };
 
@@ -296,10 +370,14 @@ export function DcShipmentImportModal({
         : normalizeColumnMapping(draftMapping);
       setMappingOpen(false);
       if (rawFilesRef.current.length > 0) {
+        setParsing(true);
         try {
-          runParseBuffers(rawFilesRef.current, saved);
+          await runParseBuffers(rawFilesRef.current, saved);
         } catch (err) {
           showToast?.(`Đã lưu mapping, nhưng đọc lại file DC lỗi: ${err?.message || err}`);
+        } finally {
+          setParsing(false);
+          setParseProgress(null);
         }
       }
     } catch {
@@ -525,23 +603,21 @@ export function DcShipmentImportModal({
                   ? 'Lưu Local'
                   : 'Mặc định'}
             </span>
-            {canEdit && (
-              <button
-                type="button"
-                className="btn btn-sm op-dc-map-toggle-btn"
-                onClick={() => {
-                  if (!mappingOpen) setDraftMapping(activeMapping);
-                  setMappingOpen((v) => !v);
-                }}
-              >
-                <SlidersHorizontal size={12} />
-                {mappingOpen ? 'Đóng cấu hình' : 'Tùy chỉnh cột'}
-              </button>
-            )}
+            <button
+              type="button"
+              className="btn btn-sm op-dc-map-toggle-btn"
+              onClick={() => {
+                if (!mappingOpen) setDraftMapping(activeMapping);
+                setMappingOpen((v) => !v);
+              }}
+            >
+              <SlidersHorizontal size={12} />
+              {mappingOpen ? 'Đóng cấu hình' : 'Tùy chỉnh cột'}
+            </button>
           </div>
         </div>
 
-        {canEdit && mappingOpen && (
+        {mappingOpen && (
           <div className="op-dc-mapping-editor">
             <div className="op-dc-mapping-editor-desc">
               Nhập các tên cột khả dĩ trong file DC (cách nhau bởi dấu phẩy{' '}
@@ -754,22 +830,28 @@ export function DcShipmentImportModal({
 
       {/* Step 1: Upload DC file(s) */}
       <div
-        className={`op-dropzone op-dc-dropzone${dragOver ? ' is-dragover' : ''}`}
+        className={`op-dropzone op-dc-dropzone${dragOver && !parsing ? ' is-dragover' : ''}${parsing ? ' is-parsing' : ''}`}
         role="button"
-        tabIndex={0}
-        onClick={() => fileRef.current?.click()}
+        tabIndex={parsing ? -1 : 0}
+        aria-busy={parsing}
+        aria-disabled={parsing}
+        onClick={() => {
+          if (!parsing) fileRef.current?.click();
+        }}
         onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') fileRef.current?.click();
+          if (!parsing && (e.key === 'Enter' || e.key === ' ')) {
+            fileRef.current?.click();
+          }
         }}
         onDragOver={(e) => {
           e.preventDefault();
-          setDragOver(true);
+          if (!parsing) setDragOver(true);
         }}
         onDragLeave={() => setDragOver(false)}
         onDrop={(e) => {
           e.preventDefault();
           setDragOver(false);
-          parseFiles(e.dataTransfer.files);
+          if (!parsing) parseFiles(e.dataTransfer.files);
         }}
       >
         <div className="op-dc-drop-row">
@@ -782,34 +864,57 @@ export function DcShipmentImportModal({
               <Upload size={18} />
             )}
           </div>
-          <div style={{textAlign: 'left', flex: 1}}>
+          <div style={{textAlign: 'left', flex: 1, minWidth: 0}}>
             <div className="op-dropzone-title" style={{fontSize: 13.5}}>
-              {loadedFiles.length
-                ? `Đã nạp ${loadedFiles.length} file DC (${fmtNum(allRows.length)} dòng)`
-                : 'Chọn hoặc kéo thả file Shipment DC (.xlsm / .xlsx)'}
+              {parsing
+                ? parseProgress && parseProgress.total > 1
+                  ? `Đang đọc file Shipment DC (${parseProgress.current}/${parseProgress.total})...`
+                  : 'Đang đọc & phân tích file Shipment DC...'
+                : loadedFiles.length
+                  ? `Đã nạp ${loadedFiles.length} file DC (${fmtNum(allRows.length)} dòng)`
+                  : 'Chọn hoặc kéo thả file Shipment DC (.xlsm / .xlsx)'}
             </div>
-            <div className="op-dropzone-desc">
-              {loadedFiles.length
-                ? loadedFiles
-                    .map(
-                      (f) =>
-                        `${f.fileName} (sheet "${f.sheetName}", dòng ${f.headerRow})`,
-                    )
-                    .join(' · ')
-                : 'Hỗ trợ chọn nhiều file cùng lúc (CGY4, 4CS4, PKK4...). Mặc định chỉ hiển thị các ngày từ hôm nay trở đi.'}
+            <div className="op-dropzone-desc op-dc-drop-desc-ellipsis">
+              {parsing
+                ? parseProgress?.fileName
+                  ? `Đang xử lý ngầm: ${parseProgress.fileName}`
+                  : 'Đang xử lý ngầm bằng Web Worker — giao diện vẫn mượt.'
+                : loadedFiles.length
+                  ? loadedFiles
+                      .map(
+                        (f) =>
+                          `${f.fileName} (sheet "${f.sheetName}", dòng ${f.headerRow})`,
+                      )
+                      .join(' · ')
+                  : 'Hỗ trợ chọn nhiều file cùng lúc (CGY4, 4CS4, PKK4...). Mặc định chỉ hiển thị các ngày từ hôm nay trở đi.'}
             </div>
           </div>
           <button
             type="button"
             className="btn btn-sm"
+            disabled={parsing}
             onClick={(e) => {
               e.stopPropagation();
-              fileRef.current?.click();
+              if (!parsing) fileRef.current?.click();
             }}
           >
-            {loadedFiles.length ? 'Đổi file' : 'Chọn file'}
+            {parsing ? (
+              <>
+                <Loader2 size={13} className="op-spin" />
+                Đang đọc...
+              </>
+            ) : loadedFiles.length ? (
+              'Đổi file'
+            ) : (
+              'Chọn file'
+            )}
           </button>
         </div>
+        {parsing && (
+          <div className="op-dc-progress-track" aria-hidden="true">
+            <div className="op-dc-progress-bar" />
+          </div>
+        )}
       </div>
 
       {/* Step 2: Select Ship Dates */}

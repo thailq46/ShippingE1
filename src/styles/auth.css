@@ -37,6 +37,81 @@
   color: #fca5a5;
 }
 
+.modal-box.auth-login-modal-box {
+  width: min(94vw, 460px);
+  max-width: 460px;
+}
+
+.auth-login-form {
+  gap: 16px;
+}
+
+.auth-login-banner {
+  padding: 12px 14px;
+  border-radius: 12px;
+  gap: 12px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  align-items: center;
+}
+
+.auth-login-banner-icon {
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--primary) 14%, transparent);
+  color: var(--primary);
+}
+
+.auth-login-banner-icon svg {
+  margin-top: 0;
+}
+
+.auth-login-field {
+  gap: 6px;
+}
+
+.auth-login-field .op-form-label {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.auth-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.auth-input-icon {
+  position: absolute;
+  left: 13px;
+  color: var(--text-muted);
+  pointer-events: none;
+  transition: color 150ms ease;
+}
+
+.auth-input-wrap:focus-within .auth-input-icon {
+  color: var(--primary);
+}
+
+.auth-input-wrap .op-form-input.auth-input-lg {
+  width: 100%;
+  height: 44px;
+  padding: 0 14px 0 40px;
+  font-size: 14px;
+  border-radius: 10px;
+  transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+}
+
+.auth-input-wrap .op-form-input.auth-input-lg:focus {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 18%, transparent);
+}
+
 .auth-pwd-wrap {
   position: relative;
   display: flex;
@@ -44,48 +119,173 @@
 }
 
 .auth-pwd-wrap .op-form-input {
-  padding-right: 36px;
+  padding-right: 42px;
+}
+
+/* Ẩn nút con mắt mặc định của Edge / IE để tránh bị trùng 2 icon mắt */
+.auth-pwd-wrap input::-ms-reveal,
+.auth-pwd-wrap input::-ms-clear,
+.auth-form input[type='password']::-ms-reveal,
+.auth-form input[type='password']::-ms-clear {
+  display: none;
 }
 
 .auth-pwd-toggle {
   position: absolute;
   right: 8px;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
   background: transparent;
   border: none;
   color: var(--text-muted);
   cursor: pointer;
-  padding: 4px;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  transition: background-color 140ms ease, color 140ms ease;
 }
 
-.auth-tabs {
+.auth-pwd-toggle:hover {
+  background: var(--item-hover);
+  color: var(--text-main);
+}
+
+.auth-login-btn {
+  height: 40px;
+  padding: 0 18px;
+  border-radius: 10px;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.auth-login-submit {
+  min-width: 132px;
+  justify-content: center;
+}
+
+/* Fixed-size account modal so switching tabs never jumps layout */
+.modal-box.auth-account-modal-box {
+  width: min(94vw, 760px);
+  max-width: 760px;
+}
+
+.modal-box.auth-account-modal-box .modal-body {
+  height: min(390px, 60vh);
   display: flex;
-  gap: 6px;
+  flex-direction: column;
+  overflow: hidden;
+  padding-top: 8px;
+}
+
+/* Ant Design-style underline tabs with sliding ink bar */
+.auth-tabs {
+  position: relative;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 24px;
   border-bottom: 1px solid var(--border-subtle);
-  padding-bottom: 10px;
-  margin-bottom: 12px;
-  flex-wrap: wrap;
+  margin-bottom: 16px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.auth-tabs::-webkit-scrollbar {
+  display: none;
 }
 
 .auth-tab {
+  position: relative;
+  flex-shrink: 0;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 11px;
-  border-radius: var(--radius-sm);
-  border: 1px solid transparent;
+  gap: 7px;
+  padding: 10px 2px 12px;
+  border: none;
+  border-radius: 0;
   background: transparent;
   color: var(--text-muted);
-  font-size: 12.5px;
-  font-weight: 600;
+  font-size: 13.5px;
+  font-weight: 500;
+  white-space: nowrap;
   cursor: pointer;
+  transition: color 180ms ease;
+}
+
+.auth-tab:hover {
+  color: var(--text-main);
+}
+
+.auth-tab:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--primary) 50%, transparent);
+  outline-offset: -2px;
+  border-radius: 4px;
 }
 
 .auth-tab.is-active {
-  background: var(--primary-soft);
   color: var(--primary);
-  border-color: color-mix(in srgb, var(--primary) 26%, transparent);
+  font-weight: 600;
+}
+
+.auth-tabs-ink-bar {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  height: 2px;
+  border-radius: 2px 2px 0 0;
+  background: var(--primary);
+  pointer-events: none;
+  opacity: 0;
+}
+
+.auth-tabs-ink-bar.is-ready {
+  opacity: 1;
+  transition:
+    transform 240ms cubic-bezier(0.16, 1, 0.3, 1),
+    width 240ms cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 120ms ease;
+}
+
+.auth-tab-panel {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 2px;
+  animation: authTabFadeIn 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.auth-pwd-panel {
+  max-width: 480px;
+}
+
+@keyframes authTabFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (max-width: 600px) {
+  .modal-box.auth-account-modal-box .modal-body {
+    height: min(440px, 68vh);
+  }
+
+  .auth-tabs {
+    gap: 16px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .auth-tabs-ink-bar.is-ready,
+  .auth-tab-panel {
+    transition: none !important;
+    animation: none !important;
+  }
 }
 
 .auth-profile-card {

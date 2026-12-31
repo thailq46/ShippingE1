@@ -1,6 +1,7 @@
 import {
   AlertTriangle,
   CheckCircle2,
+  Copy,
   Database,
   Download,
   FileSpreadsheet,
@@ -15,8 +16,10 @@ import {
   Sheet,
   Table2,
   Trash2,
+  X,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useConfirm } from '../components/common/ConfirmDialog';
 import { Modal } from '../components/common/Modal';
 import { Select } from '../components/common/Select';
 import { DcShipmentImportModal } from '../components/order-packing/DcShipmentImportModal';
@@ -24,13 +27,22 @@ import {
   buildA1Map,
   buildMultiPalletColorMap,
   buildMultiPalletGroupKey,
+  buildPlanEditChangeParts,
   computePlanShipRow,
   formatDisplayDate,
   formatShortDate,
+  mergeRemarkForEdit,
   splitQtyIntoPallets,
   trimCollapseText,
+  validateAndNormalizeA1Input,
   validateAndNormalizePlanRowInput,
 } from '../services/orderPacking';
+import {
+  buildPkCopyPayload,
+  getPkSelectionState,
+  toggleAllPkSelection,
+  writeRichTableToClipboard,
+} from '../utils/pkCopyHelpers';
 
 const PAGE_SIZE = 80;
 
@@ -138,6 +150,7 @@ const EMPTY_A1_FORM = {
 };
 
 export function OrderPackingPage({ store, auth, onOpenLogin, showToast }) {
+  const confirm = useConfirm();
   const canEdit = Boolean(store.canEdit);
   const [activeTab, setActiveTab] = useState('plan'); // 'plan' | 'pk' | 'summary' | 'a1'
 
@@ -159,12 +172,26 @@ export function OrderPackingPage({ store, auth, onOpenLogin, showToast }) {
   // Modals
   const [planModalOpen, setPlanModalOpen] = useState(false);
   const [planForm, setPlanForm] = useState(EMPTY_PLAN_FORM);
+  const [planEditOriginal, setPlanEditOriginal] = useState(null);
   const [planFormErrors, setPlanFormErrors] = useState({});
   const [planFormSubmitting, setPlanFormSubmitting] = useState(false);
   const submittingPlanRef = useRef(false);
+  const [planScrolledX, setPlanScrolledX] = useState(false);
+  const [pkScrolledX, setPkScrolledX] = useState(false);
+
+  // Check sheet PK copy mode (select rows -> copy from "Ngày" rightwards with pallet colors)
+  const [pkCopyMode, setPkCopyMode] = useState(false);
+  const [pkSelectedIds, setPkSelectedIds] = useState(() => new Set());
+  const [pkCopying, setPkCopying] = useState(false);
+  const pkSelectAllRef = useRef(null);
 
   const [a1ModalOpen, setA1ModalOpen] = useState(false);
   const [a1Form, setA1Form] = useState(EMPTY_A1_FORM);
+  const [a1EditOriginal, setA1EditOriginal] = useState(null);
+  const [a1FormErrors, setA1FormErrors] = useState({});
+  const [a1FormSubmitting, setA1FormSubmitting] = useState(false);
+  const [a1ShowExtraDims, setA1ShowExtraDims] = useState(false);
+  const submittingA1Ref = useRef(false);
 
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [exportSheets, setExportSheets] = useState({
@@ -184,13 +211,10 @@ export function OrderPackingPage({ store, auth, onOpenLogin, showToast }) {
     apiKey: store.syncConfig?.apiKey || '',
     a1SheetName: store.syncConfig?.a1SheetName || 'A1',
     planSheetName: store.syncConfig?.planSheetName || 'Plan ship',
-    autoRefreshSec: store.syncConfig?.autoRefreshSec ?? 60,
-    refreshOnFocus: store.syncConfig?.refreshOnFocus ?? true,
   });
   const [gsWantA1, setGsWantA1] = useState(true);
   const [gsWantPlan, setGsWantPlan] = useState(true);
   const [gsPlanMode, setGsPlanMode] = useState('replace');
-  const [gsKeepOverrides, setGsKeepOverrides] = useState(true);
   const [gsTesting, setGsTesting] = useState(false);
   const [gsStatus, setGsStatus] = useState(null); // { type: 'ok'|'err', text: string }
 
@@ -200,8 +224,6 @@ export function OrderPackingPage({ store, auth, onOpenLogin, showToast }) {
       apiKey: store.syncConfig?.apiKey || '',
       a1SheetName: store.syncConfig?.a1SheetName || 'A1',
       planSheetName: store.syncConfig?.planSheetName || 'Plan ship',
-      autoRefreshSec: store.syncConfig?.autoRefreshSec ?? 60,
-      refreshOnFocus: store.syncConfig?.refreshOnFocus ?? true,
     });
     setGsStatus(null);
     setGsModalOpen(true);
@@ -231,7 +253,6 @@ export function OrderPackingPage({ store, auth, onOpenLogin, showToast }) {
         wantA1: gsWantA1,
         wantPlan: gsWantPlan,
         planMode: gsPlanMode,
-        keepCheckOverrides: gsKeepOverrides,
       });
       if (res) {
         setGsModalOpen(false);
@@ -315,6 +336,57 @@ export function OrderPackingPage({ store, auth, onOpenLogin, showToast }) {
     () => buildMultiPalletColorMap(store.checkSheetRows, { startIndex: 0 }),
     [store.checkSheetRows],
   );
+
+  const pkSelection = useMemo(
+    () => getPkSelectionState(pkSelectedIds, filteredPkRows),
+    [pkSelectedIds, filteredPkRows],
+  );
+
+  useEffect(() => {
+    if (pkSelectAllRef.current) {
+      pkSelectAllRef.current.indeterminate = pkCopyMode && pkSelection.someSelected;
+    }
+  }, [pkCopyMode, pkSelection.someSelected]);
+
+  const handleTogglePkCopyMode = () => {
+    setPkCopyMode((prev) => {
+      if (prev) setPkSelectedIds(new Set());
+      return !prev;
+    });
+  };
+
+  const handleTogglePkRow = (rowId) => {
+    setPkSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(rowId)) next.delete(rowId);
+      else next.add(rowId);
+      return next;
+    });
+  };
+
+  const handleToggleAllPk = () => {
+    setPkSelectedIds((prev) => toggleAllPkSelection(prev, filteredPkRows));
+  };
+
+  const handleCopySelectedPkRows = async () => {
+    if (pkCopying) return;
+    if (pkSelection.selectedCount === 0) {
+      showToast?.('Vui lòng tick chọn ít nhất 1 dòng để copy.');
+      return;
+    }
+    setPkCopying(true);
+    try {
+      const payload = buildPkCopyPayload(pkSelection.selectedRows, pkGroupColorMap);
+      await writeRichTableToClipboard(payload);
+      showToast?.(
+        `Đã copy ${payload.rowCount} dòng (từ cột Ngày → Tổng hộp, giữ nguyên màu chia pallet). Hãy Ctrl+V vào file Order packing.`,
+      );
+    } catch (err) {
+      showToast?.(`Lỗi copy: ${err?.message || err}`);
+    } finally {
+      setPkCopying(false);
+    }
+  };
 
   const filteredA1Rows = useMemo(() => {
     const q = a1Search.trim().toLowerCase();
@@ -421,9 +493,13 @@ export function OrderPackingPage({ store, auth, onOpenLogin, showToast }) {
 
   const planFormPreview = useMemo(() => {
     if (!planModalOpen) return null;
-    const currentDn = planForm.id
-      ? store.planRows.find((r) => r.id === planForm.id)?.dn || ''
-      : '';
+    let prevRow = planForm.id
+      ? store.planRows.find((r) => r.id === planForm.id) || null
+      : null;
+    if (!prevRow && planForm.id && planEditOriginal) {
+      prevRow = planEditOriginal;
+    }
+    const currentDn = prevRow?.dn || '';
     const check = validateAndNormalizePlanRowInput(planForm, {
       existingDnSet,
       currentDn,
@@ -435,8 +511,12 @@ export function OrderPackingPage({ store, auth, onOpenLogin, showToast }) {
     const parts = computed
       ? splitQtyIntoPallets(computed.qty, computed.qtyPerFullPL)
       : [];
-    return { check, computed, parts };
-  }, [planModalOpen, planForm, store.planRows, existingDnSet, a1Map]);
+    const changeParts = prevRow ? buildPlanEditChangeParts(prevRow, check.value) : [];
+    const mergedRemarkPreview = prevRow
+      ? mergeRemarkForEdit(prevRow.remark, check.value.remark, changeParts)
+      : '';
+    return { check, computed, parts, prevRow, changeParts, mergedRemarkPreview };
+  }, [planModalOpen, planForm, planEditOriginal, store.planRows, existingDnSet, a1Map]);
 
   const resetPlanFieldError = (field) => {
     setPlanFormErrors((prev) => {
@@ -449,6 +529,7 @@ export function OrderPackingPage({ store, auth, onOpenLogin, showToast }) {
 
   const openNewPlanModal = () => {
     setPlanForm(EMPTY_PLAN_FORM);
+    setPlanEditOriginal(null);
     setPlanFormErrors({});
     setPlanModalOpen(true);
   };
@@ -456,17 +537,19 @@ export function OrderPackingPage({ store, auth, onOpenLogin, showToast }) {
   const closePlanModal = () => {
     if (planFormSubmitting || store.isAppending) return;
     setPlanModalOpen(false);
+    setPlanEditOriginal(null);
     setPlanFormErrors({});
   };
 
-  // Plan row submit (trim 2 đầu + validate toàn diện + ghi thẳng vào dòng cuối Google Sheets)
+  // Plan row submit (trim 2 đầu + validate toàn diện + ghi thẳng vào đúng dòng Google Sheets)
   const handleSavePlanForm = async (e) => {
     e.preventDefault();
     if (submittingPlanRef.current || store.isAppending) return;
 
-    const currentDn = planForm.id
-      ? store.planRows.find((r) => r.id === planForm.id)?.dn || ''
-      : '';
+    const prevRow = planForm.id
+      ? store.planRows.find((r) => r.id === planForm.id) || planEditOriginal
+      : null;
+    const currentDn = prevRow?.dn || '';
     const res = validateAndNormalizePlanRowInput(planForm, {
       existingDnSet,
       currentDn,
@@ -489,10 +572,51 @@ export function OrderPackingPage({ store, auth, onOpenLogin, showToast }) {
     submittingPlanRef.current = true;
     setPlanFormSubmitting(true);
     try {
-      const ok = await store.addOrUpdatePlanRow(res.value);
-      if (ok) {
+      const formatConflictDiffs = (conflict) => {
+        const diffs = Array.isArray(conflict?.diffs) ? conflict.diffs : [];
+        if (diffs.length === 0) {
+          return 'Dữ liệu dòng này trên Google Sheets đã thay đổi sau khi bạn mở hộp thoại sửa.';
+        }
+        return diffs
+          .map(
+            (d) =>
+              `• ${d.label}: "${d.expected === '' ? '(trống)' : d.expected}" → "${d.actual === '' ? '(trống)' : d.actual}"`,
+          )
+          .join('\n');
+      };
+
+      let saveResult = await store.addOrUpdatePlanRow(res.value, planEditOriginal);
+      if (saveResult && typeof saveResult === 'object' && saveResult.conflict) {
+        const overwrite = await confirm({
+          title: 'Dữ liệu Plan ship vừa bị người khác sửa',
+          message: `Dòng ${saveResult.conflict.rowNumber || ''} trên Google Sheets đã thay đổi sau khi bạn mở hộp thoại chỉnh sửa.`,
+          description: formatConflictDiffs(saveResult.conflict),
+          variant: 'warning',
+          confirmText: 'Vẫn ghi đè',
+          cancelText: 'Tải lại dữ liệu mới',
+        });
+        if (overwrite) {
+          saveResult = await store.addOrUpdatePlanRow(res.value, planEditOriginal, {
+            forceOverwrite: true,
+          });
+        } else {
+          setPlanModalOpen(false);
+          setPlanForm(EMPTY_PLAN_FORM);
+          setPlanEditOriginal(null);
+          setPlanFormErrors({});
+          await store.syncFromGoogleSheets({
+            silent: false,
+            wantA1: false,
+            wantPlan: true,
+            planMode: 'replace',
+          });
+          return;
+        }
+      }
+      if (saveResult === true) {
         setPlanModalOpen(false);
         setPlanForm(EMPTY_PLAN_FORM);
+        setPlanEditOriginal(null);
         setPlanFormErrors({});
       }
     } finally {
@@ -501,19 +625,141 @@ export function OrderPackingPage({ store, auth, onOpenLogin, showToast }) {
     }
   };
 
-  // A1 row submit
-  const handleSaveA1Form = (e) => {
-    e.preventDefault();
-    const ok = store.upsertA1Row({
-      ...a1Form,
-      ct: Number(a1Form.ct) || 0,
-      boxPerLayer: Number(a1Form.boxPerLayer) || 0,
-      layerPerPallet: Number(a1Form.layerPerPallet) || 0,
-    });
-    if (ok) {
-      setA1ModalOpen(false);
-      setA1Form(EMPTY_A1_FORM);
+  const existingA1SkuSet = useMemo(() => {
+    const set = new Set();
+    for (const r of store.a1Rows) {
+      const sku = trimCollapseText(r.sku).toUpperCase();
+      if (sku) set.add(sku);
     }
+    return set;
+  }, [store.a1Rows]);
+
+  const resetA1FieldError = (field) => {
+    setA1FormErrors((prev) => {
+      if (!prev[field]) return prev;
+      const next = { ...prev };
+      delete next[field];
+      return next;
+    });
+  };
+
+  const openNewA1Modal = () => {
+    setA1Form(EMPTY_A1_FORM);
+    setA1EditOriginal(null);
+    setA1FormErrors({});
+    setA1ShowExtraDims(false);
+    setA1ModalOpen(true);
+  };
+
+  const closeA1Modal = () => {
+    if (a1FormSubmitting || store.isSavingA1) return;
+    setA1ModalOpen(false);
+    setA1EditOriginal(null);
+    setA1FormErrors({});
+  };
+
+  // A1 row submit (Admin only + validate toàn diện + lưu thẳng Google Sheets)
+  const handleSaveA1Form = async (e) => {
+    e.preventDefault();
+    if (submittingA1Ref.current || store.isSavingA1) return;
+
+    const prevRow = a1Form.id
+      ? store.a1Rows.find((r) => r.id === a1Form.id) || a1EditOriginal
+      : null;
+    const res = validateAndNormalizeA1Input(a1Form, {
+      existingSkuSet: existingA1SkuSet,
+      currentSku: prevRow?.sku || '',
+    });
+
+    setA1Form((f) => ({
+      ...f,
+      ...res.value,
+      ct: res.ok ? String(res.value.ct) : f.ct,
+      boxPerLayer: res.ok ? String(res.value.boxPerLayer) : f.boxPerLayer,
+      layerPerPallet: res.ok ? String(res.value.layerPerPallet) : f.layerPerPallet,
+    }));
+
+    if (!res.ok) {
+      setA1FormErrors(res.errors);
+      const firstErr = Object.values(res.errors)[0];
+      showToast?.(firstErr || 'Vui lòng kiểm tra lại thông tin SKU Master A1.');
+      return;
+    }
+
+    setA1FormErrors({});
+    submittingA1Ref.current = true;
+    setA1FormSubmitting(true);
+    try {
+      let saveResult = await store.upsertA1Row(res.value, a1EditOriginal);
+      if (saveResult && typeof saveResult === 'object' && saveResult.conflict) {
+        const diffs = Array.isArray(saveResult.conflict?.diffs)
+          ? saveResult.conflict.diffs
+          : [];
+        const diffDesc = diffs.length
+          ? diffs
+              .map(
+                (d) =>
+                  `• ${d.label}: "${d.expected === '' ? '(trống)' : d.expected}" → "${d.actual === '' ? '(trống)' : d.actual}"`,
+              )
+              .join('\n')
+          : 'SKU này trên sheet A1 đã thay đổi sau khi bạn mở hộp thoại sửa.';
+        const overwrite = await confirm({
+          title: 'Dữ liệu Master A1 vừa bị người khác sửa',
+          message: `Dòng ${saveResult.conflict.rowNumber || ''} trên sheet A1 đã thay đổi sau khi bạn mở hộp thoại chỉnh sửa.`,
+          description: diffDesc,
+          variant: 'warning',
+          confirmText: 'Vẫn ghi đè',
+          cancelText: 'Tải lại dữ liệu mới',
+        });
+        if (overwrite) {
+          saveResult = await store.upsertA1Row(res.value, a1EditOriginal, {
+            forceOverwrite: true,
+          });
+        } else {
+          setA1ModalOpen(false);
+          setA1Form(EMPTY_A1_FORM);
+          setA1EditOriginal(null);
+          setA1FormErrors({});
+          await store.syncFromGoogleSheets({
+            silent: false,
+            wantA1: true,
+            wantPlan: false,
+          });
+          return;
+        }
+      }
+      if (saveResult === true) {
+        setA1ModalOpen(false);
+        setA1Form(EMPTY_A1_FORM);
+        setA1EditOriginal(null);
+        setA1FormErrors({});
+      }
+    } finally {
+      submittingA1Ref.current = false;
+      setA1FormSubmitting(false);
+    }
+  };
+
+  const handleDeleteA1Row = async (row) => {
+    if (!canEdit || store.isSavingA1) return;
+    const skuKey = trimCollapseText(row.sku).toUpperCase();
+    const usedCount = store.planRows.filter((p) => {
+      const key = trimCollapseText(p.keySku || p.sku).toUpperCase();
+      return key === skuKey || trimCollapseText(p.sku).toUpperCase() === skuKey;
+    }).length;
+    const ok = await confirm({
+      title: 'Xóa SKU khỏi Master A1',
+      message: `Xóa SKU "${row.sku}" khỏi Master A1${store.isLiveDb ? ' trên Google Sheets' : ''}?`,
+      description:
+        usedCount > 0
+          ? `Cảnh báo: SKU này đang được sử dụng bởi ${usedCount} dòng trong Plan ship. Nếu xóa, các dòng đó sẽ báo "Thiếu Master A1".`
+          : '',
+      variant: 'danger',
+      confirmText: 'Xóa SKU',
+      cancelText: 'Hủy',
+    });
+    if (!ok) return;
+    await store.deleteA1Row(row);
   };
 
   const handleConfirmExport = async () => {
@@ -540,17 +786,6 @@ export function OrderPackingPage({ store, auth, onOpenLogin, showToast }) {
                 aria-label="Tên Project"
               />
             </span>
-            {!canEdit && (
-              <button
-                type="button"
-                className="op-readonly-banner"
-                style={{ cursor: 'pointer' }}
-                title="Nhấn để đăng nhập tài khoản Admin"
-                onClick={onOpenLogin}
-              >
-                Chỉ xem &amp; tạo từ file DC · Đăng nhập Admin để sửa
-              </button>
-            )}
             {store.isLiveDb && (
               <span
                 className={`op-live-badge${
@@ -588,10 +823,6 @@ export function OrderPackingPage({ store, auth, onOpenLogin, showToast }) {
                 }${
                   store.syncConfig?.lastSyncedAt
                     ? ` · Cập nhật lúc ${formatSyncedAt(store.syncConfig.lastSyncedAt)}`
-                    : ''
-                }${
-                  Number(store.syncConfig?.autoRefreshSec) > 0
-                    ? ` · Tự làm mới mỗi ${store.syncConfig.autoRefreshSec}s`
                     : ''
                 }`
               : store.lastFileName
@@ -970,8 +1201,14 @@ export function OrderPackingPage({ store, auth, onOpenLogin, showToast }) {
             </span>
           </div>
 
-          <div className="op-table-wrap">
-            <table className="op-table">
+          <div
+            className={`op-table-wrap${planScrolledX ? ' is-plan-stacked' : ''}`}
+            onScroll={(e) => {
+              const next = e.currentTarget.scrollLeft > 400;
+              if (next !== planScrolledX) setPlanScrolledX(next);
+            }}
+          >
+            <table className="op-table op-plan-table">
               <thead>
                 <tr>
                   <th className="sticky-col-1">#</th>
@@ -980,9 +1217,9 @@ export function OrderPackingPage({ store, auth, onOpenLogin, showToast }) {
                   <th className="is-input-col">Ship date</th>
                   <th>Model</th>
                   <th>Model+Des</th>
-                  <th className="is-input-col">Mã hàng</th>
-                  <th className="is-input-col">Q&apos;ty</th>
-                  <th className="is-input-col">DN</th>
+                  <th className="is-input-col sticky-plan-sku">Mã hàng</th>
+                  <th className="is-input-col sticky-plan-qty">Q&apos;ty</th>
+                  <th className="is-input-col sticky-plan-dn">DN</th>
                   <th className="is-input-col">REMARK</th>
                   <th className="is-input-col">Country</th>
                   <th className="is-input-col">Fowarder</th>
@@ -1028,11 +1265,11 @@ export function OrderPackingPage({ store, auth, onOpenLogin, showToast }) {
                       <td className="ctr is-input-cell">{formatDisplayDate(row.shipDate)}</td>
                       <td className="ctr">{row.model || '-'}</td>
                       <td className="ctr">{row.modelDes || '-'}</td>
-                      <td className="mono is-input-cell">{row.sku}</td>
-                      <td className="num is-input-cell">
+                      <td className="mono is-input-cell sticky-plan-sku">{row.sku}</td>
+                      <td className="num is-input-cell sticky-plan-qty">
                         <strong>{fmtNum(row.qty)}</strong>
                       </td>
-                      <td className="mono is-input-cell">{row.dn}</td>
+                      <td className="mono is-input-cell sticky-plan-dn">{row.dn}</td>
                       <td className="is-input-cell">{row.remark}</td>
                       <td className="ctr is-input-cell">{row.country}</td>
                       <td className="ctr is-input-cell">{row.forwarder}</td>
@@ -1077,6 +1314,7 @@ export function OrderPackingPage({ store, auth, onOpenLogin, showToast }) {
                                 forwarder: row.forwarder,
                                 ncuCu: row.ncuCu,
                               });
+                              setPlanEditOriginal({ ...row });
                               setPlanFormErrors({});
                               setPlanModalOpen(true);
                             }}
@@ -1168,6 +1406,46 @@ export function OrderPackingPage({ store, auth, onOpenLogin, showToast }) {
                 </button>
               )}
             </div>
+            <div className="op-toolbar-right">
+              {pkCopyMode ? (
+                <>
+                  <span className="op-pk-copy-count">
+                    Đã chọn: <strong>{pkSelection.selectedCount}</strong> /{' '}
+                    {fmtNum(pkSelection.totalCount)}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary"
+                    disabled={pkSelection.selectedCount === 0 || pkCopying}
+                    onClick={handleCopySelectedPkRows}
+                  >
+                    {pkCopying ? (
+                      <Loader2 size={14} className="op-spin" />
+                    ) : (
+                      <Copy size={14} />
+                    )}
+                    Copy ({pkSelection.selectedCount} dòng)
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={handleTogglePkCopyMode}
+                  >
+                    <X size={14} />
+                    Thoát copy
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={handleTogglePkCopyMode}
+                >
+                  <Copy size={14} />
+                  Chế độ Copy
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="op-legend-row">
@@ -1183,6 +1461,11 @@ export function OrderPackingPage({ store, auth, onOpenLogin, showToast }) {
               <span>
                 DHL Express → <strong>Hộp trống = 0</strong>
               </span>
+              <span>
+                {pkCopyMode
+                  ? 'Đang ở chế độ Copy: tick chọn dòng (hoặc ô tiêu đề để chọn tất cả đang lọc). Chỉ copy từ cột Ngày → Tổng hộp và giữ nguyên màu pallet.'
+                  : <>Chỉnh sửa SL / Remark tại tab <strong>Plan ship</strong> để tự động lưu Google Sheets &amp; chia lại pallet.</>}
+              </span>
             </div>
             <span>
               Lọc: <strong>{fmtNum(filteredPkRows.length)}</strong> pallet · SL:{' '}
@@ -1193,17 +1476,46 @@ export function OrderPackingPage({ store, auth, onOpenLogin, showToast }) {
             </span>
           </div>
 
-          <div className="op-table-wrap">
-            <table className="op-table">
+          <div
+            className={`op-table-wrap${pkScrolledX ? ' is-pk-stacked' : ''}`}
+            onScroll={(e) => {
+              const next = e.currentTarget.scrollLeft > 260;
+              if (next !== pkScrolledX) setPkScrolledX(next);
+            }}
+          >
+            <table className={`op-table op-pk-table${pkCopyMode ? ' is-copy-mode' : ''}`}>
               <thead>
                 <tr>
-                  <th className="sticky-col-1">NO</th>
+                  <th
+                    className="sticky-col-1"
+                    title={
+                      pkCopyMode
+                        ? pkSelection.allSelected
+                          ? 'Bỏ chọn tất cả dòng đang lọc'
+                          : 'Chọn tất cả dòng đang lọc'
+                        : undefined
+                    }
+                  >
+                    {pkCopyMode ? (
+                      <input
+                        ref={pkSelectAllRef}
+                        type="checkbox"
+                        className="op-pk-checkbox"
+                        checked={pkSelection.allSelected}
+                        disabled={filteredPkRows.length === 0}
+                        aria-label="Chọn tất cả pallet đang lọc"
+                        onChange={handleToggleAllPk}
+                      />
+                    ) : (
+                      'NO'
+                    )}
+                  </th>
                   <th>Người kiểm tra</th>
                   <th>Phân loại JP</th>
                   <th>Ngày</th>
                   <th>Model</th>
-                  <th>Mã hàng</th>
-                  <th>DN</th>
+                  <th className="sticky-pk-sku">Mã hàng</th>
+                  <th className="sticky-pk-dn">DN</th>
                   <th>Thị trường</th>
                   <th>NCU/CU</th>
                   <th>Remark</th>
@@ -1214,7 +1526,6 @@ export function OrderPackingPage({ store, auth, onOpenLogin, showToast }) {
                   <th className="is-calc-col">Hộp trống (P)</th>
                   <th className="is-calc-col">Hộp có hàng (Q)</th>
                   <th className="is-calc-col">Tổng hộp (R)</th>
-                  {canEdit && <th>Khôi phục</th>}
                 </tr>
               </thead>
               <tbody>
@@ -1222,33 +1533,38 @@ export function OrderPackingPage({ store, auth, onOpenLogin, showToast }) {
                   const groupBg = !row.missingMaster
                     ? pkGroupColorMap.get(buildMultiPalletGroupKey(row))
                     : null;
+                  const isCopySelected = pkCopyMode && pkSelectedIds.has(row.id);
                   return (
                     <tr
                       key={row.id}
-                      className={`${row.missingMaster ? 'is-missing ' : ''}${!row.isFullPallet ? 'is-nonfull ' : ''}${groupBg ? 'is-pk-grouped' : ''}`}
+                      className={`${row.missingMaster ? 'is-missing ' : ''}${!row.isFullPallet ? 'is-nonfull ' : ''}${groupBg ? 'is-pk-grouped ' : ''}${isCopySelected ? 'is-copy-selected' : ''}`}
                       style={groupBg ? { '--op-group-bg': groupBg } : undefined}
                     >
-                    <td className="ctr sticky-col-1">{row.no}</td>
-                    <td className="ctr">
-                      {canEdit ? (
+                    <td
+                      className={`ctr sticky-col-1${pkCopyMode ? ' op-pk-check-cell' : ''}`}
+                      onClick={pkCopyMode ? () => handleTogglePkRow(row.id) : undefined}
+                    >
+                      {pkCopyMode ? (
                         <input
-                          type="text"
-                          className="op-inline-input"
-                          value={row.checker || ''}
-                          placeholder="..."
-                          onChange={(e) =>
-                            store.updatePkField(row.overrideKey, 'checker', e.target.value)
-                          }
+                          type="checkbox"
+                          className="op-pk-checkbox"
+                          checked={isCopySelected}
+                          aria-label={`Chọn pallet ${row.no} - ${row.sku}`}
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={() => handleTogglePkRow(row.id)}
                         />
                       ) : (
-                        <span>{row.checker || '—'}</span>
+                        row.no
                       )}
+                    </td>
+                    <td className="ctr">
+                      {row.checker || '—'}
                     </td>
                     <td className="ctr">{row.boxPerLayerJp || '-'}</td>
                     <td className="ctr">{formatDisplayDate(row.shipDate)}</td>
                     <td className="ctr">{row.model || '-'}</td>
-                    <td className="mono">{row.sku}</td>
-                    <td className="mono">
+                    <td className="mono sticky-pk-sku">{row.sku}</td>
+                    <td className="mono sticky-pk-dn">
                       {row.dn}
                       {row.palletTotalOfDn > 1 && (
                         <>
@@ -1261,21 +1577,7 @@ export function OrderPackingPage({ store, auth, onOpenLogin, showToast }) {
                     </td>
                     <td className="ctr">{row.country}</td>
                     <td className="ctr">{row.ncuCu}</td>
-                    <td>
-                      {canEdit ? (
-                        <input
-                          type="text"
-                          className="op-inline-input is-wide"
-                          value={row.remark || ''}
-                          placeholder="Ghi chú..."
-                          onChange={(e) =>
-                            store.updatePkField(row.overrideKey, 'manualRemark', e.target.value)
-                          }
-                        />
-                      ) : (
-                        <span>{row.remark || ''}</span>
-                      )}
-                    </td>
+                    <td title={row.remark || ''}>{row.remark || ''}</td>
                     <td className="ctr col-layer">
                       <span
                         className={`op-badge ${
@@ -1288,50 +1590,13 @@ export function OrderPackingPage({ store, auth, onOpenLogin, showToast }) {
                     <td className="ctr">{row.ct || '-'}</td>
                     <td className="ctr">{row.forwarder}</td>
                     <td className="num">
-                      {canEdit ? (
-                        <input
-                          type="number"
-                          className="op-inline-input is-num"
-                          value={row.palletQty}
-                          onChange={(e) =>
-                            store.updatePkField(
-                              row.overrideKey,
-                              'palletQtyOverride',
-                              e.target.value,
-                            )
-                          }
-                          title={
-                            row.isQtyOverridden
-                              ? `Đã sửa tay (tự động: ${row.originalPalletQty})`
-                              : 'Có thể sửa tay số lượng pallet nếu cần'
-                          }
-                        />
-                      ) : (
-                        <strong>{fmtNum(row.palletQty)}</strong>
-                      )}
+                      <strong>{fmtNum(row.palletQty)}</strong>
                     </td>
                     <td className="num">{fmtNum(row.emptyBoxes)}</td>
                     <td className="num">{fmtNum(row.filledBoxes)}</td>
                     <td className="num">
                       <strong>{fmtNum(row.totalBoxes)}</strong>
                     </td>
-
-                    {canEdit && (
-                      <td className="ctr">
-                        {row.isQtyOverridden ? (
-                          <button
-                            type="button"
-                            className="op-row-btn"
-                            title={`Khôi phục SL tự động (${row.originalPalletQty})`}
-                            onClick={() => store.resetPkOverride(row.overrideKey)}
-                          >
-                            <RotateCcw size={13} />
-                          </button>
-                        ) : (
-                          <span style={{ color: 'var(--text-light)' }}>—</span>
-                        )}
-                      </td>
-                    )}
                   </tr>
                   );
                 })}
@@ -1438,10 +1703,7 @@ export function OrderPackingPage({ store, auth, onOpenLogin, showToast }) {
                 <button
                   type="button"
                   className="btn btn-sm btn-primary"
-                  onClick={() => {
-                    setA1Form(EMPTY_A1_FORM);
-                    setA1ModalOpen(true);
-                  }}
+                  onClick={openNewA1Modal}
                 >
                   <Plus size={14} />
                   Thêm SKU
@@ -1508,8 +1770,20 @@ export function OrderPackingPage({ store, auth, onOpenLogin, showToast }) {
                                 type="button"
                                 className="op-row-btn"
                                 title="Sửa SKU"
+                                disabled={store.isSavingA1}
                                 onClick={() => {
-                                  setA1Form({ ...EMPTY_A1_FORM, ...row });
+                                  setA1Form({
+                                    ...EMPTY_A1_FORM,
+                                    ...row,
+                                    ct: String(row.ct ?? ''),
+                                    boxPerLayer: String(row.boxPerLayer ?? ''),
+                                    layerPerPallet: String(row.layerPerPallet ?? ''),
+                                  });
+                                  setA1EditOriginal({ ...row });
+                                  setA1FormErrors({});
+                                  setA1ShowExtraDims(
+                                    Boolean(row.boxSize || row.emptyBoxDim),
+                                  );
                                   setA1ModalOpen(true);
                                 }}
                               >
@@ -1519,7 +1793,8 @@ export function OrderPackingPage({ store, auth, onOpenLogin, showToast }) {
                                 type="button"
                                 className="op-row-btn is-danger"
                                 title="Xóa SKU"
-                                onClick={() => store.deleteA1Row(row.id)}
+                                disabled={store.isSavingA1}
+                                onClick={() => handleDeleteA1Row(row)}
                               >
                                 <Trash2 size={13} />
                               </button>
@@ -1569,10 +1844,12 @@ export function OrderPackingPage({ store, auth, onOpenLogin, showToast }) {
               {planFormSubmitting || store.isAppending ? (
                 <Loader2 size={14} className="op-spin" />
               ) : null}
-              {!planForm.id && store.isLiveDb
+              {store.isLiveDb
                 ? planFormSubmitting || store.isAppending
                   ? 'Đang ghi Google Sheets...'
-                  : 'Lưu vào Google Sheets'
+                  : planForm.id
+                    ? 'Lưu & Đồng bộ Google Sheets'
+                    : 'Lưu vào Google Sheets'
                 : 'Lưu dòng'}
             </button>
           </>
@@ -1590,7 +1867,7 @@ export function OrderPackingPage({ store, auth, onOpenLogin, showToast }) {
               style={{ marginBottom: 2 }}
             >
               {planForm.id
-                ? 'Lưu ý: Chỉnh sửa dòng cũ hiện chỉ áp dụng tạm trên giao diện web (không ghi đè dòng cũ trên Google Sheets).'
+                ? 'Chỉnh sửa sẽ lưu trực tiếp vào đúng dòng trên Google Sheets, tự động nối tiếp thông tin thay đổi vào cột Remark (giữ nguyên mã SW/Batch gốc) và chia lại pallet + hộp trống bên Check sheet PK.'
                 : `Dữ liệu sẽ được tự động trim khoảng trắng 2 đầu, ghi nối vào dòng cuối cùng tiếp theo trên Google Sheets (hiện có ${fmtNum(store.planRows.length)} dòng dữ liệu) và tự tách pallet sang "${store.columnMapping?.pkDest?.sheetName || 'Check sheet PK'}".`}
             </div>
           )}
@@ -1783,9 +2060,9 @@ export function OrderPackingPage({ store, auth, onOpenLogin, showToast }) {
             <input
               id="op-plan-remark"
               type="text"
-              maxLength={200}
+              maxLength={500}
               className={`op-form-input${planFormErrors.remark ? ' is-invalid' : ''}`}
-              placeholder="Batch / ghi chú..."
+              placeholder="Batch / ghi chú (hệ thống sẽ giữ nguyên mã gốc khi sửa)..."
               value={planForm.remark}
               onChange={(e) => {
                 setPlanForm((f) => ({ ...f, remark: e.target.value }));
@@ -1803,31 +2080,39 @@ export function OrderPackingPage({ store, auth, onOpenLogin, showToast }) {
             )}
           </div>
 
-          {!planForm.id && planFormPreview?.computed && (
+          {planFormPreview?.computed && (
             <div className="op-form-field full">
-              <div className="op-preview-box">
-                {planFormPreview.computed.missingMaster ? (
-                  <span style={{ color: '#dc2626', fontWeight: 600 }}>
-                    ⚠ SKU <code>{planFormPreview.computed.keySku}</code> chưa có
-                    trong Master A1 (vẫn ghi vào Plan ship được, cần bổ sung A1
-                    để chia pallet chính xác).
-                  </span>
-                ) : (
-                  <>
-                    <span>
-                      Khớp Master A1:{' '}
-                      <strong>
-                        {fmtNum(planFormPreview.computed.qtyPerFullPL)} pcs/PL
-                      </strong>
+              <div className="op-preview-box" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 6 }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 14 }}>
+                  {planFormPreview.computed.missingMaster ? (
+                    <span style={{ color: '#dc2626', fontWeight: 600 }}>
+                      ⚠ SKU <code>{planFormPreview.computed.keySku}</code> chưa có
+                      trong Master A1 (vẫn ghi vào Plan ship được, cần bổ sung A1
+                      để chia pallet chính xác).
                     </span>
-                    <span>
-                      Tách thành{' '}
-                      <strong>{planFormPreview.parts.length} pallet</strong>:{' '}
-                      <code>
-                        {planFormPreview.parts.map((p) => p.qty).join(' + ')}
-                      </code>
-                    </span>
-                  </>
+                  ) : (
+                    <>
+                      <span>
+                        Khớp Master A1:{' '}
+                        <strong>
+                          {fmtNum(planFormPreview.computed.qtyPerFullPL)} pcs/PL
+                        </strong>
+                      </span>
+                      <span>
+                        Chia thành{' '}
+                        <strong>{planFormPreview.parts.length} pallet</strong>:{' '}
+                        <code>
+                          {planFormPreview.parts.map((p) => p.qty).join(' + ')}
+                        </code>
+                      </span>
+                    </>
+                  )}
+                </div>
+                {planForm.id && (
+                  <div style={{ fontSize: 11.5 }}>
+                    Remark sau khi lưu:{' '}
+                    <code>{planFormPreview.mergedRemarkPreview || '(Trống)'}</code>
+                  </div>
                 )}
               </div>
             </div>
@@ -1840,97 +2125,293 @@ export function OrderPackingPage({ store, auth, onOpenLogin, showToast }) {
         id="op-a1-modal"
         open={a1ModalOpen}
         title={a1Form.id ? 'Chỉnh sửa Master A1' : 'Thêm SKU vào Master A1'}
-        onClose={() => setA1ModalOpen(false)}
+        onClose={closeA1Modal}
         footer={
           <>
             <button
               type="button"
               className="btn"
-              onClick={() => setA1ModalOpen(false)}
+              disabled={a1FormSubmitting || store.isSavingA1}
+              onClick={closeA1Modal}
             >
               Hủy
             </button>
-            <button type="submit" form="op-a1-form" className="btn btn-primary">
-              Lưu SKU
+            <button
+              type="submit"
+              form="op-a1-form"
+              className="btn btn-primary"
+              disabled={a1FormSubmitting || store.isSavingA1}
+            >
+              {a1FormSubmitting || store.isSavingA1 ? (
+                <Loader2 size={14} className="op-spin" />
+              ) : null}
+              {store.isLiveDb
+                ? a1FormSubmitting || store.isSavingA1
+                  ? 'Đang lưu Google Sheets...'
+                  : 'Lưu SKU vào Google Sheets'
+                : 'Lưu SKU'}
             </button>
           </>
         }
       >
-        <form id="op-a1-form" className="op-form-grid" onSubmit={handleSaveA1Form}>
+        <form
+          id="op-a1-form"
+          className="op-form-grid"
+          noValidate
+          onSubmit={handleSaveA1Form}
+        >
           <div className="op-form-field">
-            <label className="op-form-label">Model</label>
+            <label className="op-form-label" htmlFor="op-a1-model">
+              Model
+            </label>
             <input
+              id="op-a1-model"
               type="text"
-              className="op-form-input"
+              maxLength={40}
+              className={`op-form-input${a1FormErrors.model ? ' is-invalid' : ''}`}
+              placeholder="VD: CGY4"
               value={a1Form.model}
-              onChange={(e) => setA1Form((f) => ({ ...f, model: e.target.value }))}
-            />
-          </div>
-          <div className="op-form-field">
-            <label className="op-form-label">SKU * (JP thêm đuôi -JP)</label>
-            <input
-              type="text"
-              className="op-form-input"
-              placeholder="VD: GA11760-GB hoặc GA11760-CA-JP"
-              value={a1Form.sku}
-              onChange={(e) => setA1Form((f) => ({ ...f, sku: e.target.value }))}
-              required
-            />
-          </div>
-          <div className="op-form-field">
-            <label className="op-form-label">CT (pcs / hộp)</label>
-            <input
-              type="number"
-              className="op-form-input"
-              value={a1Form.ct}
-              onChange={(e) => setA1Form((f) => ({ ...f, ct: e.target.value }))}
-            />
-          </div>
-          <div className="op-form-field">
-            <label className="op-form-label">Box / layer</label>
-            <input
-              type="number"
-              className="op-form-input"
-              value={a1Form.boxPerLayer}
-              onChange={(e) => setA1Form((f) => ({ ...f, boxPerLayer: e.target.value }))}
-            />
-          </div>
-          <div className="op-form-field">
-            <label className="op-form-label">Layer / pallet</label>
-            <input
-              type="number"
-              className="op-form-input"
-              value={a1Form.layerPerPallet}
-              onChange={(e) =>
-                setA1Form((f) => ({ ...f, layerPerPallet: e.target.value }))
+              onChange={(e) => {
+                setA1Form((f) => ({ ...f, model: e.target.value }));
+                resetA1FieldError('model');
+              }}
+              onBlur={(e) =>
+                setA1Form((f) => ({
+                  ...f,
+                  model: trimCollapseText(e.target.value).toUpperCase(),
+                }))
               }
             />
+            {a1FormErrors.model && (
+              <span className="op-field-error">{a1FormErrors.model}</span>
+            )}
           </div>
+
           <div className="op-form-field">
-            <label className="op-form-label">Pallet size</label>
+            <label className="op-form-label" htmlFor="op-a1-sku">
+              SKU * (JP thêm đuôi -JP)
+            </label>
             <input
+              id="op-a1-sku"
               type="text"
-              className="op-form-input"
+              maxLength={80}
+              className={`op-form-input${a1FormErrors.sku ? ' is-invalid' : ''}`}
+              placeholder="VD: GA11760-GB hoặc GA11760-CA-JP"
+              value={a1Form.sku}
+              onChange={(e) => {
+                setA1Form((f) => ({ ...f, sku: e.target.value }));
+                resetA1FieldError('sku');
+              }}
+              onBlur={(e) =>
+                setA1Form((f) => ({
+                  ...f,
+                  sku: trimCollapseText(e.target.value).toUpperCase(),
+                }))
+              }
+            />
+            {a1FormErrors.sku && (
+              <span className="op-field-error">{a1FormErrors.sku}</span>
+            )}
+          </div>
+
+          <div className="op-form-field">
+            <label className="op-form-label" htmlFor="op-a1-ct">
+              CT (pcs / hộp) *
+            </label>
+            <input
+              id="op-a1-ct"
+              type="text"
+              inputMode="numeric"
+              className={`op-form-input${a1FormErrors.ct ? ' is-invalid' : ''}`}
+              placeholder="VD: 10"
+              value={a1Form.ct}
+              onChange={(e) => {
+                setA1Form((f) => ({ ...f, ct: e.target.value }));
+                resetA1FieldError('ct');
+              }}
+              onBlur={(e) =>
+                setA1Form((f) => ({
+                  ...f,
+                  ct: String(e.target.value || '')
+                    .replace(/[\s\u00A0,]+/g, '')
+                    .trim(),
+                }))
+              }
+            />
+            {a1FormErrors.ct && (
+              <span className="op-field-error">{a1FormErrors.ct}</span>
+            )}
+          </div>
+
+          <div className="op-form-field">
+            <label className="op-form-label" htmlFor="op-a1-bpl">
+              Box / layer *
+            </label>
+            <input
+              id="op-a1-bpl"
+              type="text"
+              inputMode="numeric"
+              className={`op-form-input${a1FormErrors.boxPerLayer ? ' is-invalid' : ''}`}
+              placeholder="VD: 16"
+              value={a1Form.boxPerLayer}
+              onChange={(e) => {
+                setA1Form((f) => ({ ...f, boxPerLayer: e.target.value }));
+                resetA1FieldError('boxPerLayer');
+              }}
+              onBlur={(e) =>
+                setA1Form((f) => ({
+                  ...f,
+                  boxPerLayer: String(e.target.value || '')
+                    .replace(/[\s\u00A0,]+/g, '')
+                    .trim(),
+                }))
+              }
+            />
+            {a1FormErrors.boxPerLayer && (
+              <span className="op-field-error">{a1FormErrors.boxPerLayer}</span>
+            )}
+          </div>
+
+          <div className="op-form-field">
+            <label className="op-form-label" htmlFor="op-a1-lpp">
+              Layer / pallet *
+            </label>
+            <input
+              id="op-a1-lpp"
+              type="text"
+              inputMode="numeric"
+              className={`op-form-input${a1FormErrors.layerPerPallet ? ' is-invalid' : ''}`}
+              placeholder="VD: 6"
+              value={a1Form.layerPerPallet}
+              onChange={(e) => {
+                setA1Form((f) => ({ ...f, layerPerPallet: e.target.value }));
+                resetA1FieldError('layerPerPallet');
+              }}
+              onBlur={(e) =>
+                setA1Form((f) => ({
+                  ...f,
+                  layerPerPallet: String(e.target.value || '')
+                    .replace(/[\s\u00A0,]+/g, '')
+                    .trim(),
+                }))
+              }
+            />
+            {a1FormErrors.layerPerPallet && (
+              <span className="op-field-error">{a1FormErrors.layerPerPallet}</span>
+            )}
+          </div>
+
+          <div className="op-form-field">
+            <label className="op-form-label" htmlFor="op-a1-plsize">
+              Pallet size
+            </label>
+            <input
+              id="op-a1-plsize"
+              type="text"
+              maxLength={120}
+              className={`op-form-input${a1FormErrors.palletSize ? ' is-invalid' : ''}`}
               placeholder="Pallet gỗ 1200x1000 / pallet nhựa 1100*1100"
               value={a1Form.palletSize}
-              onChange={(e) => setA1Form((f) => ({ ...f, palletSize: e.target.value }))}
+              onChange={(e) => {
+                setA1Form((f) => ({ ...f, palletSize: e.target.value }));
+                resetA1FieldError('palletSize');
+              }}
+              onBlur={(e) =>
+                setA1Form((f) => ({
+                  ...f,
+                  palletSize: trimCollapseText(e.target.value),
+                }))
+              }
             />
+            {a1FormErrors.palletSize && (
+              <span className="op-field-error">{a1FormErrors.palletSize}</span>
+            )}
           </div>
+
+          <div className="op-form-field full">
+            <button
+              type="button"
+              style={{ textAlign: 'left', background: 'transparent', border: 'none', padding: 0, cursor: 'pointer', color: 'var(--text-muted)', fontSize: 12, fontWeight: 600 }}
+              onClick={() => setA1ShowExtraDims((v) => !v)}
+            >
+              {a1ShowExtraDims ? '▾' : '▸'} Kích thước tùy chọn (Box size, Thùng trống)
+            </button>
+          </div>
+
+          {a1ShowExtraDims && (
+            <>
+              <div className="op-form-field">
+                <label className="op-form-label" htmlFor="op-a1-boxsize">
+                  Box size
+                </label>
+                <input
+                  id="op-a1-boxsize"
+                  type="text"
+                  maxLength={120}
+                  className={`op-form-input${a1FormErrors.boxSize ? ' is-invalid' : ''}`}
+                  placeholder="VD: 300x200x150"
+                  value={a1Form.boxSize}
+                  onChange={(e) => {
+                    setA1Form((f) => ({ ...f, boxSize: e.target.value }));
+                    resetA1FieldError('boxSize');
+                  }}
+                  onBlur={(e) =>
+                    setA1Form((f) => ({
+                      ...f,
+                      boxSize: trimCollapseText(e.target.value),
+                    }))
+                  }
+                />
+                {a1FormErrors.boxSize && (
+                  <span className="op-field-error">{a1FormErrors.boxSize}</span>
+                )}
+              </div>
+
+              <div className="op-form-field">
+                <label className="op-form-label" htmlFor="op-a1-emptybox">
+                  Thùng trống
+                </label>
+                <input
+                  id="op-a1-emptybox"
+                  type="text"
+                  maxLength={120}
+                  className={`op-form-input${a1FormErrors.emptyBoxDim ? ' is-invalid' : ''}`}
+                  placeholder="VD: 162*171*183.5"
+                  value={a1Form.emptyBoxDim}
+                  onChange={(e) => {
+                    setA1Form((f) => ({ ...f, emptyBoxDim: e.target.value }));
+                    resetA1FieldError('emptyBoxDim');
+                  }}
+                  onBlur={(e) =>
+                    setA1Form((f) => ({
+                      ...f,
+                      emptyBoxDim: trimCollapseText(e.target.value),
+                    }))
+                  }
+                />
+                {a1FormErrors.emptyBoxDim && (
+                  <span className="op-field-error">{a1FormErrors.emptyBoxDim}</span>
+                )}
+              </div>
+            </>
+          )}
+
           <div className="op-form-field full">
             <div className="op-preview-box">
               <span>
-                Box/PL:{' '}
+                Tự tính Box/PL <em>(Box/layer × Layer/pallet)</em>:{' '}
                 <strong>
-                  {(Number(a1Form.boxPerLayer) || 0) * (Number(a1Form.layerPerPallet) || 0)}
+                  {(Number(String(a1Form.boxPerLayer || '').replace(/[\s,]/g, '')) || 0) *
+                    (Number(String(a1Form.layerPerPallet || '').replace(/[\s,]/g, '')) || 0)}
                 </strong>
               </span>
               <span>
-                Q&apos;ty/pallet:{' '}
+                Tự tính Q&apos;ty/pallet <em>(Box/PL × CT)</em>:{' '}
                 <strong>
                   {fmtNum(
-                    (Number(a1Form.boxPerLayer) || 0) *
-                      (Number(a1Form.layerPerPallet) || 0) *
-                      (Number(a1Form.ct) || 0),
+                    (Number(String(a1Form.boxPerLayer || '').replace(/[\s,]/g, '')) || 0) *
+                      (Number(String(a1Form.layerPerPallet || '').replace(/[\s,]/g, '')) || 0) *
+                      (Number(String(a1Form.ct || '').replace(/[\s,]/g, '')) || 0),
                   )}
                 </strong>
               </span>
@@ -2046,7 +2527,6 @@ export function OrderPackingPage({ store, auth, onOpenLogin, showToast }) {
         existingPlanRows={store.planRows}
         isLiveDb={store.isLiveDb}
         isAppending={store.isAppending}
-        canEdit={canEdit}
         columnMapping={store.columnMapping}
         columnMappingMeta={store.columnMappingMeta}
         isSavingMapping={store.isSavingMapping}
@@ -2068,12 +2548,16 @@ export function OrderPackingPage({ store, auth, onOpenLogin, showToast }) {
                 type="button"
                 className="btn"
                 style={{ marginRight: 'auto' }}
-                onClick={() => {
-                  if (
-                    window.confirm(
-                      'Ngắt kết nối Google Sheets Live DB và chuyển về chế độ Offline Excel?',
-                    )
-                  ) {
+                onClick={async () => {
+                  const ok = await confirm({
+                    title: 'Ngắt kết nối Google Sheets Live DB?',
+                    message:
+                      'Chuyển về chế độ Offline Excel. Bạn có thể kết nối lại bất cứ lúc nào.',
+                    variant: 'warning',
+                    confirmText: 'Ngắt kết nối',
+                    cancelText: 'Hủy',
+                  });
+                  if (ok) {
                     store.disconnectDb();
                     setGsModalOpen(false);
                   }
@@ -2199,38 +2683,8 @@ export function OrderPackingPage({ store, auth, onOpenLogin, showToast }) {
           <div className="op-form-hint" style={{ marginBottom: 2 }}>
             Khi đã kết nối Live DB: app <strong>chỉ lưu URL/cấu hình kết nối</strong>, dữ
             liệu <code>A1</code> và <code>Plan ship</code> luôn được đọc trực tiếp từ Google
-            Sheets (không cache vào <code>localStorage</code>).
-          </div>
-          <div className="op-form-grid">
-            <div className="op-form-field">
-              <label className="op-form-label">Tự động làm mới (Auto-refresh)</label>
-              <Select
-                size="compact"
-                value={String(gsForm.autoRefreshSec ?? 60)}
-                options={[
-                  { value: '0', label: 'Tắt (chỉ tải khi mở / bấm Làm mới)' },
-                  { value: '30', label: 'Mỗi 30 giây' },
-                  { value: '60', label: 'Mỗi 1 phút' },
-                  { value: '120', label: 'Mỗi 2 phút' },
-                  { value: '300', label: 'Mỗi 5 phút' },
-                ]}
-                onChange={(val) =>
-                  setGsForm((f) => ({ ...f, autoRefreshSec: Number(val) || 0 }))
-                }
-              />
-            </div>
-            <div className="op-form-field" style={{ justifyContent: 'flex-end' }}>
-              <label className="op-checkbox-row" style={{ paddingBottom: 6 }}>
-                <input
-                  type="checkbox"
-                  checked={Boolean(gsForm.refreshOnFocus)}
-                  onChange={(e) =>
-                    setGsForm((f) => ({ ...f, refreshOnFocus: e.target.checked }))
-                  }
-                />
-                Tự làm mới khi quay lại tab này
-              </label>
-            </div>
+            Sheets (không cache vào <code>localStorage</code>). Hệ thống chỉ tải khi mở trang
+            hoặc bấm nút <strong>Làm mới</strong> để tránh giật bảng và xung đột khi đang sửa.
           </div>
 
           <label className="op-checkbox-row">
@@ -2263,47 +2717,9 @@ export function OrderPackingPage({ store, auth, onOpenLogin, showToast }) {
                   onChange={setGsPlanMode}
                 />
               </div>
-              <div className="op-form-field" style={{ justifyContent: 'flex-end' }}>
-                <label className="op-checkbox-row" style={{ paddingBottom: 6 }}>
-                  <input
-                    type="checkbox"
-                    checked={gsKeepOverrides}
-                    onChange={(e) => setGsKeepOverrides(e.target.checked)}
-                  />
-                  Giữ dữ liệu check kho (S:AJ)
-                </label>
-              </div>
             </div>
           )}
         </div>
-
-        <details className="op-sync-guide">
-          <summary>Hướng dẫn cài đặt Apps Script (chỉ làm 1 lần ~2 phút)</summary>
-          <div className="op-sync-guide-body">
-            <ol>
-              <li>
-                Mở file Google Sheets <strong>Order Packing</strong> của bạn →{' '}
-                <code>Extensions → Apps Script</code>.
-              </li>
-              <li>
-                Mở file <code>apps-script/OrderPacking.gs</code> trong dự án, copy toàn bộ
-                nội dung dán vào <code>Code.gs</code> rồi lưu (<code>Ctrl+S</code>).
-              </li>
-              <li>
-                <em>(Khuyến nghị)</em> Vào <code>Project Settings → Script Properties</code>,
-                thêm <code>API_KEY</code> bất kỳ để bảo mật.
-              </li>
-              <li>
-                Nhấn <code>Deploy → New deployment → Web app</code>, chọn{' '}
-                <code>Execute as: Me</code> và <code>Who has access: Anyone</code>.
-              </li>
-              <li>
-                Copy <strong>Web App URL</strong> dán vào ô phía trên và bấm{' '}
-                <strong>Kiểm tra kết nối</strong>.
-              </li>
-            </ol>
-          </div>
-        </details>
       </Modal>
     </div>
   );

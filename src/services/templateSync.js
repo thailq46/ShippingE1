@@ -1,3 +1,9 @@
+import {
+  REQUEST_TIMEOUT_MS,
+  fetchWithTimeout,
+  isTimeoutError,
+} from '../utils/fetchWithTimeout';
+
 function normalizeWebAppUrl(url) {
   const trimmed = String(url || '').trim();
   if (!trimmed) {
@@ -56,11 +62,20 @@ async function getRequest(webAppUrl, apiKey, action) {
 
   let response;
   try {
-    response = await fetch(url.toString(), {
-      method: 'GET',
-      redirect: 'follow',
-    });
-  } catch {
+    response = await fetchWithTimeout(
+      url.toString(),
+      {
+        method: 'GET',
+        redirect: 'follow',
+      },
+      {
+        timeoutMs: REQUEST_TIMEOUT_MS,
+        timeoutMessage:
+          'Quá thời gian chờ (60 giây) khi tải mẫu biên bản. Yêu cầu đã bị hủy, vui lòng thử lại.',
+      },
+    );
+  } catch (err) {
+    if (isTimeoutError(err)) throw err;
     throw new Error(
       'Không kết nối được tới Google Apps Script (kiểm tra mạng, URL hoặc tường lửa chặn redirect).',
     );
@@ -95,13 +110,22 @@ async function postRequest(webAppUrl, apiKey, payload) {
   let response;
   try {
     // Use text/plain to avoid CORS preflight OPTIONS request on Google Apps Script
-    response = await fetch(base, {
-      method: 'POST',
-      headers: {'Content-Type': 'text/plain;charset=utf-8'},
-      body: JSON.stringify(body),
-      redirect: 'follow',
-    });
-  } catch {
+    response = await fetchWithTimeout(
+      base,
+      {
+        method: 'POST',
+        headers: {'Content-Type': 'text/plain;charset=utf-8'},
+        body: JSON.stringify(body),
+        redirect: 'follow',
+      },
+      {
+        timeoutMs: REQUEST_TIMEOUT_MS,
+        timeoutMessage:
+          'Quá thời gian chờ (60 giây) khi đồng bộ mẫu biên bản. Yêu cầu đã bị hủy, vui lòng thử lại.',
+      },
+    );
+  } catch (err) {
+    if (isTimeoutError(err)) throw err;
     throw new Error(
       'Không gửi được dữ liệu lên Google Apps Script (kiểm tra mạng, URL hoặc tường lửa).',
     );

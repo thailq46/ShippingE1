@@ -1,5 +1,5 @@
 import {useRef, useState} from 'react';
-import {Toast} from './components/common/Toast';
+import {useNotification} from './components/common/Notification';
 import {Header} from './components/layout/Header';
 import {Sidebar} from './components/layout/Sidebar';
 import {LoginModal} from './components/modals/LoginModal';
@@ -13,7 +13,6 @@ import {useOrderPackingStore} from './hooks/useOrderPackingStore';
 import {useSidebar} from './hooks/useSidebar';
 import {useTemplateManager} from './hooks/useTemplateManager';
 import {useTheme} from './hooks/useTheme';
-import {useToast} from './hooks/useToast';
 import {DashboardPage} from './pages/DashboardPage';
 import {DeliveryPage} from './pages/DeliveryPage';
 import {OrderPackingPage} from './pages/OrderPackingPage';
@@ -33,11 +32,11 @@ export default function App() {
 
   const {isDark, toggleTheme} = useTheme();
   const sidebar = useSidebar();
-  const toast = useToast();
-  const auth = useAuth(toast.showToast);
-  const templateManager = useTemplateManager(toast.showToast);
-  const store = useDeliveryStore(toast.showToast, templateManager);
-  const orderPackingStore = useOrderPackingStore(toast.showToast, auth);
+  const notification = useNotification();
+  const auth = useAuth(notification.showToast);
+  const templateManager = useTemplateManager(notification.showToast);
+  const store = useDeliveryStore(notification.showToast, templateManager);
+  const orderPackingStore = useOrderPackingStore(notification.showToast, auth);
 
   const navigate = (view) => {
     const allowed = ['dashboard', 'delivery', 'orderPacking'];
@@ -139,7 +138,7 @@ export default function App() {
             store={orderPackingStore}
             auth={auth}
             onOpenLogin={() => setLoginModalOpen(true)}
-            showToast={toast.showToast}
+            showToast={notification.showToast}
           />
         ) : (
           <DeliveryPage
@@ -149,7 +148,7 @@ export default function App() {
             shipmentInputRef={shipmentInputRef}
             onOpenSignature={(tripId) => setSignatureTripId(tripId)}
             onOpenPageSetup={() => setPageSetupModalOpen(true)}
-            showToast={toast.showToast}
+            showToast={notification.showToast}
           />
         )}
 
@@ -218,17 +217,15 @@ export default function App() {
             store.saveWarehouseSignature(signatureTripId, null, false);
           }
         }}
-        onError={toast.showToast}
+        onError={notification.showToast}
       />
 
       <LoginModal
         open={loginModalOpen}
         auth={auth}
         onClose={() => setLoginModalOpen(false)}
-        showToast={toast.showToast}
+        showToast={notification.showToast}
       />
-
-      <Toast message={toast.message} visible={toast.visible} />
     </>
   );
 }

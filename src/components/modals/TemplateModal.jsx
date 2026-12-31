@@ -28,6 +28,7 @@ import {
   cloneSchema,
   rebuildQuantityCells,
 } from '../../data/defaultTemplates';
+import {useConfirm} from '../common/ConfirmDialog';
 import {Modal} from '../common/Modal';
 import {Select} from '../common/Select';
 
@@ -51,6 +52,7 @@ function syncStatusMeta(status) {
 }
 
 export function TemplateModal({open, manager, onClose, onPreviewApplied}) {
+  const confirm = useConfirm();
   const {
     storageMode,
     families,
@@ -345,13 +347,16 @@ export function TemplateModal({open, manager, onClose, onPreviewApplied}) {
 
   const handleImportJson = async (file) => {
     if (!file) return;
-    if (
-      importMode === 'replace' &&
-      !window.confirm(
-        'Thay thế toàn bộ mẫu biên bản hiện tại bằng dữ liệu từ file JSON?',
-      )
-    ) {
-      return;
+    if (importMode === 'replace') {
+      const ok = await confirm({
+        title: 'Thay thế toàn bộ mẫu biên bản?',
+        message:
+          'Thay thế toàn bộ mẫu biên bản hiện tại bằng dữ liệu từ file JSON?',
+        variant: 'warning',
+        confirmText: 'Thay thế',
+        cancelText: 'Hủy',
+      });
+      if (!ok) return;
     }
     try {
       await importBackup(file, importMode);
@@ -466,11 +471,14 @@ export function TemplateModal({open, manager, onClose, onPreviewApplied}) {
                         title={`Xóa mẫu ${family.name}`}
                         onClick={async (e) => {
                           e.stopPropagation();
-                          if (
-                            window.confirm(
-                              `Xóa mẫu "${family.name}" và toàn bộ lịch sử phiên bản cục bộ của mẫu này?`,
-                            )
-                          ) {
+                          const ok = await confirm({
+                            title: 'Xóa mẫu biên bản',
+                            message: `Xóa mẫu "${family.name}" và toàn bộ lịch sử phiên bản cục bộ của mẫu này?`,
+                            variant: 'danger',
+                            confirmText: 'Xóa mẫu',
+                            cancelText: 'Hủy',
+                          });
+                          if (ok) {
                             await removeFamily(family.familyId);
                           }
                         }}

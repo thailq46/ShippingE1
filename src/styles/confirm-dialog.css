@@ -1,0 +1,279 @@
+/* Shared animated ConfirmDialog */
+.cf-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 12000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(15, 23, 42, 0.48);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  animation: confirmBackdropIn 180ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.cf-backdrop.is-closing {
+  animation: confirmBackdropOut 180ms ease forwards;
+}
+
+.dark .cf-backdrop {
+  background: rgba(2, 6, 23, 0.68);
+}
+
+.cf-card {
+  position: relative;
+  width: min(94vw, 440px);
+  padding: 22px 22px 18px;
+  border-radius: 16px;
+  background: var(--bg-surface);
+  color: var(--text-main);
+  border: 1px solid var(--border-strong);
+  box-shadow:
+    0 24px 48px -12px rgba(15, 23, 42, 0.28),
+    0 0 0 1px rgba(255, 255, 255, 0.04);
+  transform-origin: center;
+  animation: confirmCardIn 220ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.cf-card.is-closing {
+  animation: confirmCardOut 180ms cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+
+.cf-close-btn {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.cf-close-btn:hover {
+  background: var(--item-hover);
+  color: var(--text-main);
+}
+
+.cf-body {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding-right: 22px;
+}
+
+.cf-icon-ring {
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  animation: confirmIconPop 320ms cubic-bezier(0.34, 1.56, 0.64, 1) 40ms both;
+}
+
+.cf-icon-ring.is-danger {
+  background: rgba(239, 68, 68, 0.12);
+  color: #dc2626;
+  border: 1px solid rgba(239, 68, 68, 0.22);
+}
+
+.cf-icon-ring.is-warning {
+  background: rgba(245, 158, 11, 0.14);
+  color: #d97706;
+  border: 1px solid rgba(245, 158, 11, 0.28);
+}
+
+.cf-icon-ring.is-info {
+  background: var(--primary-soft);
+  color: var(--primary);
+  border: 1px solid color-mix(in srgb, var(--primary) 28%, transparent);
+}
+
+.dark .cf-icon-ring.is-danger {
+  background: rgba(239, 68, 68, 0.18);
+  color: #f87171;
+}
+
+.dark .cf-icon-ring.is-warning {
+  background: rgba(245, 158, 11, 0.2);
+  color: #fbbf24;
+}
+
+.cf-text-col {
+  min-width: 0;
+  flex: 1;
+}
+
+.cf-title {
+  margin: 0 0 6px;
+  font-size: 15.5px;
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--text-main);
+}
+
+.cf-message {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--text-muted);
+  word-break: break-word;
+}
+
+.cf-description {
+  margin-top: 10px;
+  padding: 8px 11px;
+  border-radius: 9px;
+  font-size: 12px;
+  line-height: 1.5;
+  font-weight: 500;
+}
+
+.cf-description.is-danger {
+  background: rgba(239, 68, 68, 0.08);
+  color: #b91c1c;
+  border: 1px solid rgba(239, 68, 68, 0.2);
+}
+
+.cf-description.is-warning {
+  background: rgba(245, 158, 11, 0.1);
+  color: #92400e;
+  border: 1px solid rgba(245, 158, 11, 0.26);
+}
+
+.cf-description.is-info {
+  background: var(--primary-soft);
+  color: var(--primary);
+  border: 1px solid color-mix(in srgb, var(--primary) 22%, transparent);
+}
+
+.dark .cf-description.is-danger {
+  background: rgba(239, 68, 68, 0.14);
+  color: #fca5a5;
+}
+
+.dark .cf-description.is-warning {
+  background: rgba(245, 158, 11, 0.14);
+  color: #fde68a;
+}
+
+.cf-footer {
+  margin-top: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.cf-cancel-btn {
+  min-width: 80px;
+}
+
+.cf-confirm-btn {
+  min-width: 96px;
+  font-weight: 600;
+  color: #ffffff !important;
+  border-color: transparent !important;
+  transition: transform 120ms ease, filter 140ms ease, box-shadow 140ms ease;
+}
+
+.cf-confirm-btn:active {
+  transform: scale(0.97);
+}
+
+.cf-confirm-btn.is-danger {
+  background: #dc2626 !important;
+  box-shadow: 0 4px 12px -2px rgba(220, 38, 38, 0.35);
+}
+
+.cf-confirm-btn.is-danger:hover {
+  filter: brightness(0.93);
+}
+
+.cf-confirm-btn.is-warning {
+  background: #d97706 !important;
+  box-shadow: 0 4px 12px -2px rgba(217, 119, 6, 0.35);
+}
+
+.cf-confirm-btn.is-warning:hover {
+  filter: brightness(0.93);
+}
+
+.cf-confirm-btn.is-info {
+  background: var(--primary) !important;
+  box-shadow: 0 4px 12px -2px color-mix(in srgb, var(--primary) 40%, transparent);
+}
+
+.cf-confirm-btn.is-info:hover {
+  filter: brightness(0.94);
+}
+
+@keyframes confirmBackdropIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes confirmBackdropOut {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes confirmCardIn {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes confirmCardOut {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(6px) scale(0.96);
+  }
+}
+
+@keyframes confirmIconPop {
+  from {
+    opacity: 0;
+    transform: scale(0.7);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cf-backdrop,
+  .cf-backdrop.is-closing,
+  .cf-card,
+  .cf-card.is-closing,
+  .cf-icon-ring {
+    animation: none !important;
+  }
+}

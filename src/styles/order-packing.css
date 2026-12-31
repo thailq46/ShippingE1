@@ -527,6 +527,227 @@
   background: var(--bg-subtle);
 }
 
+/* Stack Fixed Columns kiểu AntD: giữ NGUYÊN thứ tự cột gốc; khi cuộn ngang qua
+   Key SKU / Week / Ship date / Model / Model+Des thì Mã hàng, Q'ty, DN lần lượt
+   bắt dính (stack) vào sau cột #. */
+.op-plan-table .sticky-col-1 {
+  width: 42px;
+  min-width: 42px;
+  max-width: 42px;
+  box-sizing: border-box;
+  z-index: 3;
+}
+
+.op-plan-table thead th.sticky-col-1 {
+  z-index: 6;
+}
+
+.op-plan-table .sticky-plan-sku,
+.op-plan-table .sticky-plan-qty,
+.op-plan-table .sticky-plan-dn {
+  position: sticky;
+  box-sizing: border-box;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.op-plan-table .sticky-plan-sku {
+  left: 42px;
+  width: 122px;
+  min-width: 122px;
+  max-width: 122px;
+}
+
+.op-plan-table .sticky-plan-qty {
+  left: 164px;
+  width: 78px;
+  min-width: 78px;
+  max-width: 78px;
+}
+
+.op-plan-table .sticky-plan-dn {
+  left: 242px;
+  width: 108px;
+  min-width: 108px;
+  max-width: 108px;
+  transition: box-shadow 150ms ease;
+}
+
+.is-plan-stacked .op-plan-table .sticky-plan-dn {
+  border-right: 1px solid var(--border-strong);
+  box-shadow: 6px 0 10px -4px rgba(15, 23, 42, 0.18);
+}
+
+.op-plan-table thead th.sticky-plan-sku,
+.op-plan-table thead th.sticky-plan-qty,
+.op-plan-table thead th.sticky-plan-dn {
+  z-index: 5;
+  background: #fef9c3;
+}
+
+.dark .op-plan-table thead th.sticky-plan-sku,
+.dark .op-plan-table thead th.sticky-plan-qty,
+.dark .op-plan-table thead th.sticky-plan-dn {
+  background: color-mix(in srgb, #eab308 18%, var(--bg-surface));
+}
+
+.op-plan-table tbody td.sticky-plan-sku,
+.op-plan-table tbody td.sticky-plan-qty,
+.op-plan-table tbody td.sticky-plan-dn {
+  z-index: 2;
+  background: color-mix(in srgb, #fef9c3 32%, var(--bg-surface));
+}
+
+.dark .op-plan-table tbody td.sticky-plan-sku,
+.dark .op-plan-table tbody td.sticky-plan-qty,
+.dark .op-plan-table tbody td.sticky-plan-dn {
+  background: color-mix(in srgb, #eab308 8%, var(--bg-surface));
+}
+
+.op-plan-table tbody tr:hover td.sticky-plan-sku,
+.op-plan-table tbody tr:hover td.sticky-plan-qty,
+.op-plan-table tbody tr:hover td.sticky-plan-dn {
+  background: color-mix(in srgb, #fef9c3 48%, var(--item-hover));
+}
+
+.dark .op-plan-table tbody tr:hover td.sticky-plan-sku,
+.dark .op-plan-table tbody tr:hover td.sticky-plan-qty,
+.dark .op-plan-table tbody tr:hover td.sticky-plan-dn {
+  background: color-mix(in srgb, #eab308 14%, var(--item-hover));
+}
+
+.op-plan-table tbody tr.is-missing td.sticky-plan-sku,
+.op-plan-table tbody tr.is-missing td.sticky-plan-qty,
+.op-plan-table tbody tr.is-missing td.sticky-plan-dn {
+  background: var(--rose-soft);
+}
+
+/* Stack Fixed Columns kiểu AntD cho bảng Check sheet PK: giữ NGUYÊN thứ tự cột gốc;
+   khi cuộn ngang qua Người kiểm tra / Phân loại JP / Ngày / Model thì Mã hàng và DN
+   lần lượt bắt dính (stack) vào sau cột NO. */
+.op-pk-table .sticky-col-1 {
+  width: 48px;
+  min-width: 48px;
+  max-width: 48px;
+  box-sizing: border-box;
+  z-index: 3;
+}
+
+.op-pk-table thead th.sticky-col-1 {
+  z-index: 6;
+}
+
+.op-pk-table .sticky-pk-sku,
+.op-pk-table .sticky-pk-dn {
+  position: sticky;
+  box-sizing: border-box;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.op-pk-table .sticky-pk-sku {
+  left: 48px;
+  width: 122px;
+  min-width: 122px;
+  max-width: 122px;
+}
+
+.op-pk-table .sticky-pk-dn {
+  left: 170px;
+  width: 140px;
+  min-width: 140px;
+  max-width: 140px;
+  transition: box-shadow 150ms ease;
+}
+
+.is-pk-stacked .op-pk-table .sticky-pk-dn {
+  border-right: 1px solid var(--border-strong);
+  box-shadow: 6px 0 10px -4px rgba(15, 23, 42, 0.18);
+}
+
+.op-pk-table thead th.sticky-pk-sku,
+.op-pk-table thead th.sticky-pk-dn {
+  z-index: 5;
+  background: var(--bg-subtle);
+}
+
+.op-pk-table tbody td.sticky-pk-sku,
+.op-pk-table tbody td.sticky-pk-dn {
+  z-index: 2;
+  background: var(--bg-surface);
+}
+
+.op-pk-table tbody tr:hover td.sticky-pk-sku,
+.op-pk-table tbody tr:hover td.sticky-pk-dn {
+  background: var(--item-hover);
+}
+
+.op-pk-table tbody tr.is-missing td.sticky-pk-sku,
+.op-pk-table tbody tr.is-missing td.sticky-pk-dn {
+  background: var(--rose-soft);
+}
+
+.op-pk-table tbody tr.is-pk-grouped td.sticky-pk-sku,
+.op-pk-table tbody tr.is-pk-grouped td.sticky-pk-dn {
+  background: var(--op-group-bg);
+}
+
+.dark .op-pk-table tbody tr.is-pk-grouped td.sticky-pk-sku,
+.dark .op-pk-table tbody tr.is-pk-grouped td.sticky-pk-dn {
+  background: color-mix(in srgb, var(--op-group-bg) 20%, var(--bg-surface));
+}
+
+.op-pk-table tbody tr.is-pk-grouped:hover td.sticky-pk-sku,
+.op-pk-table tbody tr.is-pk-grouped:hover td.sticky-pk-dn {
+  background: color-mix(in srgb, var(--op-group-bg) 82%, #000000 6%);
+}
+
+.dark .op-pk-table tbody tr.is-pk-grouped:hover td.sticky-pk-sku,
+.dark .op-pk-table tbody tr.is-pk-grouped:hover td.sticky-pk-dn {
+  background: color-mix(in srgb, var(--op-group-bg) 28%, var(--bg-surface));
+}
+
+/* Check sheet PK copy mode */
+.op-pk-copy-count {
+  font-size: 12px;
+  color: var(--text-muted);
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  white-space: nowrap;
+}
+
+.op-pk-copy-count strong {
+  color: var(--primary);
+}
+
+.op-pk-checkbox {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  cursor: pointer;
+  accent-color: var(--primary);
+  vertical-align: middle;
+}
+
+.op-pk-check-cell {
+  cursor: pointer;
+  user-select: none;
+}
+
+.op-pk-table.is-copy-mode tbody tr.is-copy-selected td {
+  box-shadow: inset 0 2px 0 0 var(--primary), inset 0 -2px 0 0 var(--primary);
+}
+
+.op-pk-table.is-copy-mode tbody tr.is-copy-selected:not(.is-pk-grouped):not(.is-missing) td {
+  background: color-mix(in srgb, var(--primary) 8%, var(--bg-surface));
+}
+
+.dark .op-pk-table.is-copy-mode tbody tr.is-copy-selected:not(.is-pk-grouped):not(.is-missing) td {
+  background: color-mix(in srgb, var(--primary) 16%, var(--bg-surface));
+}
+
 .op-table tfoot td {
   position: sticky;
   bottom: 0;
@@ -1199,7 +1420,61 @@
 }
 
 .op-dc-dropzone {
+  position: relative;
+  overflow: hidden;
   padding: 14px 16px;
+  transition: border-color 180ms ease, background-color 180ms ease, box-shadow 180ms ease;
+}
+
+.op-dc-dropzone.is-parsing {
+  cursor: wait;
+  border-color: color-mix(in srgb, var(--primary) 55%, transparent);
+  background: color-mix(in srgb, var(--primary) 5%, var(--bg-surface));
+}
+
+.op-dc-drop-desc-ellipsis {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.op-dc-progress-track {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: color-mix(in srgb, var(--primary) 16%, transparent);
+  overflow: hidden;
+}
+
+.op-dc-progress-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 42%;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent, var(--primary), #6366f1, transparent);
+  animation: opDcIndeterminate 1.25s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@keyframes opDcIndeterminate {
+  from {
+    transform: translateX(-110%);
+  }
+  to {
+    transform: translateX(350%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .op-dc-progress-bar {
+    width: 100%;
+    animation: none;
+    background: var(--primary);
+    opacity: 0.6;
+  }
 }
 
 .op-dc-drop-row {
@@ -1480,9 +1755,31 @@
   color: var(--text-muted);
 }
 
-.op-form-input.is-invalid {
+.op-form-input.is-invalid,
+.op-inline-input.is-invalid {
   border-color: #ef4444 !important;
   box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.14);
+}
+
+.op-pk-row-dirty td {
+  box-shadow: inset 0 1px 0 rgba(99, 102, 241, 0.35),
+    inset 0 -1px 0 rgba(99, 102, 241, 0.35);
+}
+
+.op-pk-action-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.op-row-btn.is-save {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #ffffff;
+}
+
+.op-row-btn.is-save:hover {
+  filter: brightness(0.92);
 }
 
 .op-field-error {

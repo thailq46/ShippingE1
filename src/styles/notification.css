@@ -1,0 +1,294 @@
+/* Shared Ant Design-inspired Notification system */
+.ntf-container {
+  position: fixed;
+  z-index: 11500;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(calc(100vw - 24px), 384px);
+  pointer-events: none;
+}
+
+.ntf-container.is-topRight {
+  top: 20px;
+  right: 20px;
+}
+
+.ntf-container.is-topLeft {
+  top: 20px;
+  left: 20px;
+}
+
+.ntf-container.is-bottomRight {
+  bottom: 20px;
+  right: 20px;
+  flex-direction: column-reverse;
+}
+
+.ntf-container.is-bottomLeft {
+  bottom: 20px;
+  left: 20px;
+  flex-direction: column-reverse;
+}
+
+.ntf-card {
+  position: relative;
+  overflow: hidden;
+  pointer-events: auto;
+  cursor: pointer;
+  border-radius: 12px;
+  background: var(--bg-surface);
+  color: var(--text-main);
+  border: 1px solid var(--border-strong);
+  box-shadow:
+    0 12px 32px -4px rgba(15, 23, 42, 0.16),
+    0 4px 12px -2px rgba(15, 23, 42, 0.08);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  transition: box-shadow 160ms ease, transform 120ms ease;
+}
+
+.ntf-card:hover {
+  box-shadow:
+    0 16px 36px -4px rgba(15, 23, 42, 0.22),
+    0 6px 14px -2px rgba(15, 23, 42, 0.1);
+}
+
+.ntf-card.is-closing {
+  pointer-events: none;
+}
+
+.dark .ntf-card {
+  background: #141926;
+  border-color: rgba(148, 163, 184, 0.18);
+  box-shadow:
+    0 16px 36px -6px rgba(0, 0, 0, 0.55),
+    0 0 0 1px rgba(255, 255, 255, 0.04);
+}
+
+/* Direction-aware enter/exit animations */
+.ntf-container.is-topRight .ntf-card,
+.ntf-container.is-bottomRight .ntf-card {
+  animation: ntfSlideInRight 260ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.ntf-container.is-topRight .ntf-card.is-closing,
+.ntf-container.is-bottomRight .ntf-card.is-closing {
+  animation: ntfSlideOutRight 220ms cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+
+.ntf-container.is-topLeft .ntf-card,
+.ntf-container.is-bottomLeft .ntf-card {
+  animation: ntfSlideInLeft 260ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.ntf-container.is-topLeft .ntf-card.is-closing,
+.ntf-container.is-bottomLeft .ntf-card.is-closing {
+  animation: ntfSlideOutLeft 220ms cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+
+.ntf-body {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 15px 14px 16px 16px;
+}
+
+.ntf-icon {
+  flex-shrink: 0;
+  margin-top: 1px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ntf-icon.is-success {
+  color: #16a34a;
+}
+
+.ntf-icon.is-info {
+  color: #2563eb;
+}
+
+.ntf-icon.is-warning {
+  color: #d97706;
+}
+
+.ntf-icon.is-error {
+  color: #dc2626;
+}
+
+.dark .ntf-icon.is-success {
+  color: #4ade80;
+}
+
+.dark .ntf-icon.is-info {
+  color: #60a5fa;
+}
+
+.dark .ntf-icon.is-warning {
+  color: #fbbf24;
+}
+
+.dark .ntf-icon.is-error {
+  color: #f87171;
+}
+
+.ntf-content {
+  flex: 1;
+  min-width: 0;
+}
+
+.ntf-title {
+  font-size: 14.5px;
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--text-main);
+  margin-bottom: 3px;
+}
+
+.ntf-description {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-muted);
+  word-break: break-word;
+}
+
+.ntf-close-btn {
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  margin-top: -2px;
+  margin-right: -2px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.ntf-close-btn:hover {
+  background: var(--item-hover);
+  color: var(--text-main);
+}
+
+/* Ant Design style bottom countdown progress bar */
+.ntf-progress-track {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: rgba(148, 163, 184, 0.16);
+}
+
+.ntf-progress-bar {
+  width: 100%;
+  height: 100%;
+  transform-origin: left center;
+  animation-name: ntfProgress;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+}
+
+.ntf-card.is-paused .ntf-progress-bar {
+  animation-play-state: paused;
+}
+
+.ntf-progress-bar.is-success {
+  background: linear-gradient(90deg, #16a34a, #22c55e);
+}
+
+.ntf-progress-bar.is-info {
+  background: linear-gradient(90deg, #2563eb, #3b82f6);
+}
+
+.ntf-progress-bar.is-warning {
+  background: linear-gradient(90deg, #d97706, #f59e0b);
+}
+
+.ntf-progress-bar.is-error {
+  background: linear-gradient(90deg, #dc2626, #ef4444);
+}
+
+@keyframes ntfSlideInRight {
+  from {
+    opacity: 0;
+    transform: translateX(28px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+@keyframes ntfSlideOutRight {
+  from {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateX(28px) scale(0.96);
+  }
+}
+
+@keyframes ntfSlideInLeft {
+  from {
+    opacity: 0;
+    transform: translateX(-28px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+@keyframes ntfSlideOutLeft {
+  from {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateX(-28px) scale(0.96);
+  }
+}
+
+@keyframes ntfProgress {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+@media (max-width: 520px) {
+  .ntf-container.is-topRight,
+  .ntf-container.is-topLeft {
+    top: 12px;
+    left: 12px;
+    right: 12px;
+    width: auto;
+  }
+
+  .ntf-container.is-bottomRight,
+  .ntf-container.is-bottomLeft {
+    bottom: 12px;
+    left: 12px;
+    right: 12px;
+    width: auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ntf-container .ntf-card,
+  .ntf-container .ntf-card.is-closing {
+    animation: none !important;
+  }
+}

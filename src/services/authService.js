@@ -1,3 +1,9 @@
+import {
+  REQUEST_TIMEOUT_MS,
+  fetchWithTimeout,
+  isTimeoutError,
+} from '../utils/fetchWithTimeout';
+
 function normalizeUrl(url) {
   const trimmed = String(url || '').trim();
   if (!trimmed) {
@@ -110,8 +116,17 @@ async function authGet(config, action, params = {}) {
 
   let response;
   try {
-    response = await fetch(url.toString(), {method: 'GET', redirect: 'follow'});
-  } catch {
+    response = await fetchWithTimeout(
+      url.toString(),
+      {method: 'GET', redirect: 'follow'},
+      {
+        timeoutMs: REQUEST_TIMEOUT_MS,
+        timeoutMessage:
+          'Quá thời gian chờ (60 giây) khi kết nối server Auth. Yêu cầu đã bị hủy, vui lòng thử lại.',
+      },
+    );
+  } catch (err) {
+    if (isTimeoutError(err)) throw err;
     throw new Error('Không kết nối được tới server Auth (Code.gs).');
   }
   if (!response.ok) {
@@ -141,13 +156,22 @@ async function authPost(config, payload) {
 
   let response;
   try {
-    response = await fetch(base, {
-      method: 'POST',
-      headers: {'Content-Type': 'text/plain;charset=utf-8'},
-      body: JSON.stringify(body),
-      redirect: 'follow',
-    });
-  } catch {
+    response = await fetchWithTimeout(
+      base,
+      {
+        method: 'POST',
+        headers: {'Content-Type': 'text/plain;charset=utf-8'},
+        body: JSON.stringify(body),
+        redirect: 'follow',
+      },
+      {
+        timeoutMs: REQUEST_TIMEOUT_MS,
+        timeoutMessage:
+          'Quá thời gian chờ (60 giây) khi gửi yêu cầu đăng nhập/cập nhật tài khoản. Yêu cầu đã bị hủy, vui lòng thử lại.',
+      },
+    );
+  } catch (err) {
+    if (isTimeoutError(err)) throw err;
     throw new Error('Không gửi được yêu cầu đăng nhập tới Auth Web App.');
   }
   if (!response.ok) {

@@ -1,5 +1,6 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {createPortal, flushSync} from 'react-dom';
+import {useConfirm} from '../components/common/ConfirmDialog';
 import {Select} from '../components/common/Select';
 import {DeliveryNotePaper} from '../components/delivery/DeliveryNotePaper';
 import {
@@ -30,6 +31,7 @@ export function DeliveryPage({
   onOpenPageSetup,
   showToast,
 }) {
+  const confirm = useConfirm();
   const {
     trips,
     filteredTrips,
@@ -586,13 +588,15 @@ export function DeliveryPage({
     });
     const groups = Array.from(groupedTrips.values());
 
-    if (
-      groups.length > 1 &&
-      !window.confirm(
-        `Sẽ tải ${groups.length} file Excel, mỗi hãng một file. Tiếp tục?`,
-      )
-    ) {
-      return;
+    if (groups.length > 1) {
+      const ok = await confirm({
+        title: 'Tải nhiều file Excel',
+        message: `Sẽ tải ${groups.length} file Excel, mỗi hãng một file. Tiếp tục?`,
+        variant: 'info',
+        confirmText: 'Tiếp tục tải',
+        cancelText: 'Hủy',
+      });
+      if (!ok) return;
     }
 
     const exportsList = [];

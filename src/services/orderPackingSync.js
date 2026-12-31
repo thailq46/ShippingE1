@@ -1,3 +1,9 @@
+import {
+  REQUEST_TIMEOUT_MS,
+  fetchWithTimeout,
+  isTimeoutError,
+} from '../utils/fetchWithTimeout';
+
 function normalizeWebAppUrl(url) {
   const trimmed = String(url || '').trim();
   if (!trimmed) {
@@ -38,6 +44,21 @@ function mapErrorCode(errorText) {
   if (code.includes('INVALID_ROW_DATA')) {
     return code.split(':').slice(1).join(':').trim() || 'Dữ liệu dòng không hợp lệ.';
   }
+  if (code.includes('ROW_NOT_FOUND')) {
+    return 'Không tìm thấy dòng tương ứng trên Google Sheets (có thể đã bị xóa hoặc đổi SKU/DN). Hãy bấm Làm mới rồi thử lại.';
+  }
+  if (code.includes('ROW_CONFLICT')) {
+    return 'Dòng này vừa được người khác cập nhật trên Google Sheets. Vui lòng tải lại dữ liệu mới nhất trước khi sửa.';
+  }
+  if (code.includes('SKU_EXISTS')) {
+    return `Mã SKU đã tồn tại trong Master A1 (${code.split(':').slice(1).join(':').trim()}).`;
+  }
+  if (code.includes('SKU_NOT_FOUND')) {
+    return 'Không tìm thấy SKU tương ứng trên sheet Master A1 (có thể đã bị xóa hoặc đổi tên).';
+  }
+  if (code.includes('INVALID_A1_DATA')) {
+    return code.split(':').slice(1).join(':').trim() || 'Dữ liệu Master A1 không hợp lệ.';
+  }
   if (code.includes('JWT_SECRET_NOT_CONFIGURED')) {
     return 'Chưa cấu hình JWT_SECRET trong Script Properties của OrderPacking.gs.';
   }
@@ -54,7 +75,7 @@ function mapErrorCode(errorText) {
     return 'Tài khoản của bạn không có quyền Admin để chỉnh sửa dữ liệu.';
   }
   if (code.includes('UNKNOWN_POST_ACTION')) {
-    return 'File OrderPacking.gs trên Apps Script chưa được cập nhật bản mới (thiếu appendOrderPacking / saveColumnMapping). Hãy copy lại apps-script/OrderPacking.gs và Deploy → New version.';
+    return 'File OrderPacking.gs trên Apps Script chưa được cập nhật bản mới. Hãy copy lại apps-script/OrderPacking.gs và Deploy → New version.';
   }
   return code || 'Lỗi không xác định từ Google Apps Script.';
 }
@@ -80,11 +101,20 @@ async function getOrderPackingRequest(config, action, extraParams = {}) {
 
   let response;
   try {
-    response = await fetch(url.toString(), {
-      method: 'GET',
-      redirect: 'follow',
-    });
-  } catch {
+    response = await fetchWithTimeout(
+      url.toString(),
+      {
+        method: 'GET',
+        redirect: 'follow',
+      },
+      {
+        timeoutMs: REQUEST_TIMEOUT_MS,
+        timeoutMessage:
+          'Quá thời gian chờ (60 giây) khi tải dữ liệu từ Google Sheets. Yêu cầu đã bị hủy, vui lòng thử lại.',
+      },
+    );
+  } catch (err) {
+    if (isTimeoutError(err)) throw err;
     throw new Error(
       'Không kết nối được tới Google Apps Script (kiểm tra mạng, URL hoặc tường lửa chặn redirect).',
     );
@@ -104,7 +134,64 @@ async function getOrderPackingRequest(config, action, extraParams = {}) {
   }
 
   if (!json.ok) {
-    throw new Error(mapErrorCode(json.error));
+    const err = new Error(mapErrorCode(json.error));
+    err.code = json.error;
+    throw err;
+  }
+
+  return json.data;
+}
+
+async function postOrderPackingRequest(config, payload, failMessage = 'Gửi dữ liệu thất bại.') {
+  const base = normalizeWebAppUrl(config?.webAppUrl);
+  const apiKey = String(config?.apiKey || '').trim();
+  const body = {
+    ...payload,
+    ...(apiKey ? { apiKey } : {}),
+  };
+
+  let response;
+  try {
+    // Dùng text/plain để tránh CORS preflight OPTIONS trên Google Apps Script
+    response = await fetchWithTimeout(
+      base,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(body),
+        redirect: 'follow',
+      },
+      {
+        timeoutMs: REQUEST_TIMEOUT_MS,
+        timeoutMessage:
+          'Quá thời gian chờ (60 giây) khi lưu lên Google Sheets. Yêu cầu đã bị hủy, vui lòng kiểm tra lại dữ liệu trên Google Sheets trước khi thử lại.',
+      },
+    );
+  } catch (err) {
+    if (isTimeoutError(err)) throw err;
+    throw new Error(
+      'Không gửi được dữ liệu lên Google Apps Script (kiểm tra mạng, URL hoặc tường lửa).',
+    );
+  }
+
+  if (!response.ok) {
+    throw new Error(`HTTP ${response.status}: ${failMessage}`);
+  }
+
+  let json;
+  try {
+    json = await response.json();
+  } catch {
+    throw new Error(
+      'Phản hồi POST không phải JSON — hãy kiểm tra bạn đã dán OrderPacking.gs mới và Deploy → New version (Who has access: "Anyone").',
+    );
+  }
+
+  if (!json.ok) {
+    const err = new Error(mapErrorCode(json.error));
+    err.code = json.error;
+    if (json.conflict) err.conflict = json.conflict;
+    throw err;
   }
 
   return json.data;
@@ -128,55 +215,23 @@ export function fetchOrderPackingColumnMapping(config) {
   return getOrderPackingRequest(config, 'getColumnMapping');
 }
 
-export async function saveOrderPackingColumnMapping(
+export function saveOrderPackingColumnMapping(
   config,
   columnMapping,
   authToken = '',
 ) {
-  const base = normalizeWebAppUrl(config?.webAppUrl);
-  const apiKey = String(config?.apiKey || '').trim();
-  const payload = {
-    action: 'saveColumnMapping',
-    columnMapping,
-    ...(authToken ? { authToken } : {}),
-    ...(apiKey ? { apiKey } : {}),
-  };
-
-  let response;
-  try {
-    response = await fetch(base, {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify(payload),
-      redirect: 'follow',
-    });
-  } catch {
-    throw new Error(
-      'Không gửi được cấu hình mapping lên Google Apps Script (kiểm tra mạng, URL hoặc tường lửa).',
-    );
-  }
-
-  if (!response.ok) {
-    throw new Error(`HTTP ${response.status}: Lưu cấu hình mapping thất bại.`);
-  }
-
-  let json;
-  try {
-    json = await response.json();
-  } catch {
-    throw new Error(
-      'Phản hồi POST không phải JSON — hãy kiểm tra bạn đã dán OrderPacking.gs mới và Deploy → New version (Who has access: "Anyone").',
-    );
-  }
-
-  if (!json.ok) {
-    throw new Error(mapErrorCode(json.error));
-  }
-
-  return json.data;
+  return postOrderPackingRequest(
+    config,
+    {
+      action: 'saveColumnMapping',
+      columnMapping,
+      ...(authToken ? { authToken } : {}),
+    },
+    'Lưu cấu hình mapping thất bại.',
+  );
 }
 
-export async function appendOrderPackingToSheet(
+export function appendOrderPackingToSheet(
   config,
   {
     planRows = [],
@@ -187,51 +242,88 @@ export async function appendOrderPackingToSheet(
     authToken = '',
   } = {},
 ) {
-  const base = normalizeWebAppUrl(config?.webAppUrl);
-  const apiKey = String(config?.apiKey || '').trim();
-  const payload = {
-    action: 'appendOrderPacking',
-    planSheetName: String(config?.planSheetName || 'Plan ship').trim(),
-    pkSheetName,
-    planRows,
-    pkRows,
-    source,
-    ...(authToken ? { authToken } : {}),
-    ...(columnMapping ? { columnMapping } : {}),
-    ...(apiKey ? { apiKey } : {}),
-  };
+  return postOrderPackingRequest(
+    config,
+    {
+      action: 'appendOrderPacking',
+      planSheetName: String(config?.planSheetName || 'Plan ship').trim(),
+      pkSheetName,
+      planRows,
+      pkRows,
+      source,
+      ...(authToken ? { authToken } : {}),
+      ...(columnMapping ? { columnMapping } : {}),
+    },
+    'Ghi dữ liệu thất bại.',
+  );
+}
 
-  let response;
-  try {
-    // Dùng text/plain để tránh CORS preflight OPTIONS trên Google Apps Script
-    response = await fetch(base, {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify(payload),
-      redirect: 'follow',
-    });
-  } catch {
-    throw new Error(
-      'Không gửi được dữ liệu lên Google Apps Script (kiểm tra mạng, URL hoặc tường lửa).',
-    );
-  }
+export function updateOrderPackingRowOnSheet(
+  config,
+  {
+    originalMatch = {},
+    updatedRow = {},
+    pkRows = [],
+    pkSheetName = 'Check sheet PK',
+    columnMapping = null,
+    authToken = '',
+    forceOverwrite = false,
+  } = {},
+) {
+  return postOrderPackingRequest(
+    config,
+    {
+      action: 'updateOrderPackingRow',
+      planSheetName: String(config?.planSheetName || 'Plan ship').trim(),
+      pkSheetName,
+      originalMatch,
+      updatedRow,
+      pkRows,
+      forceOverwrite: Boolean(forceOverwrite),
+      ...(authToken ? { authToken } : {}),
+      ...(columnMapping ? { columnMapping } : {}),
+    },
+    'Cập nhật dữ liệu thất bại.',
+  );
+}
 
-  if (!response.ok) {
-    throw new Error(`HTTP ${response.status}: Ghi dữ liệu thất bại.`);
-  }
+export function upsertA1RowOnSheet(
+  config,
+  {
+    mode = 'create',
+    originalMatch = {},
+    rowData = {},
+    authToken = '',
+    forceOverwrite = false,
+  } = {},
+) {
+  return postOrderPackingRequest(
+    config,
+    {
+      action: 'upsertA1Row',
+      a1SheetName: String(config?.a1SheetName || 'A1').trim(),
+      mode,
+      originalMatch,
+      rowData,
+      forceOverwrite: Boolean(forceOverwrite),
+      ...(authToken ? { authToken } : {}),
+    },
+    'Lưu SKU Master A1 thất bại.',
+  );
+}
 
-  let json;
-  try {
-    json = await response.json();
-  } catch {
-    throw new Error(
-      'Phản hồi POST không phải JSON — hãy kiểm tra bạn đã dán OrderPacking.gs mới và Deploy → New version (Who has access: "Anyone").',
-    );
-  }
-
-  if (!json.ok) {
-    throw new Error(mapErrorCode(json.error));
-  }
-
-  return json.data;
+export function deleteA1RowOnSheet(
+  config,
+  { targetMatch = {}, authToken = '' } = {},
+) {
+  return postOrderPackingRequest(
+    config,
+    {
+      action: 'deleteA1Row',
+      a1SheetName: String(config?.a1SheetName || 'A1').trim(),
+      targetMatch,
+      ...(authToken ? { authToken } : {}),
+    },
+    'Xóa SKU Master A1 thất bại.',
+  );
 }

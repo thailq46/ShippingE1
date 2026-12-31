@@ -1,4 +1,4 @@
-﻿/* ================= BUTTONS ================= */
+/* ================= BUTTONS ================= */
 .btn {
   border: 1px solid var(--border-strong);
   background: var(--bg-surface);
@@ -974,36 +974,6 @@
 .theme-switching *::before,
 .theme-switching *::after {
   transition: none !important;
-}
-
-/* Toast */
-.toast {
-  position: fixed;
-  bottom: 20px;
-  right: 20px;
-  background: #262626;
-  color: #ffffff;
-  padding: 12px 18px;
-  border-radius: 12px;
-  font-size: 13px;
-  font-weight: 500;
-  box-shadow: var(--shadow-lg);
-  transform: translateY(100px);
-  opacity: 0;
-  transition:
-    transform 220ms ease,
-    opacity 220ms ease;
-  z-index: 100;
-}
-
-.dark .toast {
-  background: #e2e8f0;
-  color: #15122e;
-}
-
-.toast.show {
-  transform: translateY(0);
-  opacity: 1;
 }
 
 /* ================= RESPONSIVE ================= */
