@@ -1,7 +1,6 @@
 import {
   AlertTriangle,
   CheckCircle2,
-  ClipboardPaste,
   Columns3,
   Database,
   Download,
@@ -28,7 +27,6 @@ import {
   buildMultiPalletGroupKey,
   formatDisplayDate,
   formatShortDate,
-  parsePastedPlanRows,
   splitQtyIntoPallets,
 } from '../services/orderPacking';
 
@@ -181,10 +179,6 @@ export function OrderPackingPage({ store, showToast }) {
   const [a1Page, setA1Page] = useState(1);
 
   // Modals
-  const [pasteModalOpen, setPasteModalOpen] = useState(false);
-  const [pasteText, setPasteText] = useState('');
-  const [pasteReplace, setPasteReplace] = useState(false);
-
   const [planModalOpen, setPlanModalOpen] = useState(false);
   const [planForm, setPlanForm] = useState(EMPTY_PLAN_FORM);
 
@@ -407,12 +401,6 @@ export function OrderPackingPage({ store, showToast }) {
     [filteredPkRows],
   );
 
-  // Paste preview
-  const pastedPreviewRows = useMemo(
-    () => (pasteText.trim() ? parsePastedPlanRows(pasteText) : []),
-    [pasteText],
-  );
-
   const hasActiveFilters =
     weekFilter !== 'ALL' ||
     dateFilter !== 'ALL' ||
@@ -487,15 +475,6 @@ export function OrderPackingPage({ store, showToast }) {
     if (ok) {
       setA1ModalOpen(false);
       setA1Form(EMPTY_A1_FORM);
-    }
-  };
-
-  const handleConfirmPaste = () => {
-    const added = store.importPastedRows(pasteText, pasteReplace);
-    if (added > 0) {
-      setPasteText('');
-      setPasteModalOpen(false);
-      setActiveTab('plan');
     }
   };
 
@@ -656,15 +635,6 @@ export function OrderPackingPage({ store, showToast }) {
               <Upload size={15} />
             )}
             Tải Excel
-          </button>
-
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => setPasteModalOpen(true)}
-          >
-            <ClipboardPaste size={15} />
-            Dán từ Excel
           </button>
 
           <button
@@ -928,14 +898,6 @@ export function OrderPackingPage({ store, showToast }) {
               >
                 <Upload size={14} />
                 Chọn file Excel
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => setPasteModalOpen(true)}
-              >
-                <ClipboardPaste size={14} />
-                Dán cột vàng từ Excel
               </button>
               <button
                 type="button"
@@ -1848,71 +1810,6 @@ export function OrderPackingPage({ store, showToast }) {
           )}
         </section>
       )}
-
-      {/* ---------------- MODAL: PASTE FROM EXCEL ---------------- */}
-      <Modal
-        id="op-paste-modal"
-        open={pasteModalOpen}
-        title="Dán cột vàng từ Excel vào Plan ship"
-        onClose={() => setPasteModalOpen(false)}
-        footer={
-          <>
-            <button
-              type="button"
-              className="btn"
-              onClick={() => setPasteModalOpen(false)}
-            >
-              Hủy
-            </button>
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={pastedPreviewRows.length === 0}
-              onClick={handleConfirmPaste}
-            >
-              Nạp {pastedPreviewRows.length} dòng
-            </button>
-          </>
-        }
-      >
-        <div className="op-form-field">
-          <label className="op-form-label" htmlFor="op-paste-area">
-            Copy từ Excel rồi nhấn Ctrl+V vào ô dưới đây
-          </label>
-          <span className="op-form-hint">
-            Hỗ trợ <strong>có dòng tiêu đề</strong> (tự động nhận diện cột từ file Shipment
-            DC) hoặc <strong>không có tiêu đề</strong> theo đúng thứ tự 8 cột vàng:{' '}
-            <code>Ship date | Mã hàng | Q&apos;ty | DN | REMARK | Country | Fowarder | NCU/CU</code>
-          </span>
-          <textarea
-            id="op-paste-area"
-            className="op-form-textarea"
-            placeholder={'2027-01-09\tGA11760-GB\t1420\t86831750\t\tNL\tDSV\tCU'}
-            value={pasteText}
-            onChange={(e) => setPasteText(e.target.value)}
-          />
-          <label className="op-checkbox-row" style={{ marginTop: 8 }}>
-            <input
-              type="checkbox"
-              checked={pasteReplace}
-              onChange={(e) => setPasteReplace(e.target.checked)}
-            />
-            Thay thế toàn bộ Plan ship hiện tại (bỏ chọn để nối thêm vào cuối)
-          </label>
-          {pastedPreviewRows.length > 0 && (
-            <div className="op-preview-box">
-              <span>
-                Đọc được: <strong>{pastedPreviewRows.length} dòng</strong>
-              </span>
-              <span>
-                Ví dụ đầu tiên: <code>{pastedPreviewRows[0].sku}</code> · SL{' '}
-                <strong>{fmtNum(pastedPreviewRows[0].qty)}</strong> · DN{' '}
-                <code>{pastedPreviewRows[0].dn || '-'}</code>
-              </span>
-            </div>
-          )}
-        </div>
-      </Modal>
 
       {/* ---------------- MODAL: ADD / EDIT PLAN SHIP ROW ---------------- */}
       <Modal

@@ -11,7 +11,6 @@ import {
   parseFlexibleDate,
   parseNumeric,
   parseOrderPackingFile,
-  parsePastedPlanRows,
 } from '../services/orderPacking';
 import {
   appendOrderPackingToSheet,
@@ -288,25 +287,6 @@ export function useOrderPackingStore(showToast) {
       } finally {
         setIsImporting(false);
       }
-    },
-    [showToast],
-  );
-
-  const importPastedRows = useCallback(
-    (tsvText, replaceExisting = false) => {
-      const parsed = parsePastedPlanRows(tsvText);
-      if (!parsed.length) {
-        showToast?.('Không đọc được dòng hợp lệ. Hãy copy các cột vàng từ Excel.');
-        return 0;
-      }
-      setStateMeta((prev) => ({
-        ...prev,
-        planRows: replaceExisting ? parsed : [...prev.planRows, ...parsed],
-      }));
-      showToast?.(
-        `Đã ${replaceExisting ? 'thay thế bằng' : 'thêm'} ${parsed.length} dòng vào Plan ship.`,
-      );
-      return parsed.length;
     },
     [showToast],
   );
@@ -765,7 +745,6 @@ export function useOrderPackingStore(showToast) {
     syncFromGoogleSheets,
     appendFromDcShipment,
     importExcelFile,
-    importPastedRows,
     setProjectName,
     addOrUpdatePlanRow,
     deletePlanRow,

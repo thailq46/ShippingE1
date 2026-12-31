@@ -1118,56 +1118,6 @@ export function parseDcShipmentFile(arrayBuffer, fileName = '') {
 }
 
 /**
- * Parse dữ liệu copy-paste từ Excel (TSV) vào các cột vàng của Plan ship.
- * Hỗ trợ:
- *  - Có dòng header (tự detect)
- *  - Không có header: đúng thứ tự cột vàng (Ship date, Mã hàng, Q'ty, DN, REMARK, Country, Fowarder, NCU/CU)
- */
-export function parsePastedPlanRows(text) {
-  const lines = String(text || '')
-    .split(/\r?\n/)
-    .map((l) => l.trimEnd())
-    .filter((l) => l.trim().length > 0);
-  if (!lines.length) return [];
-
-  const grid = lines.map((line) => line.split('\t').map((cell) => cell.trim()));
-  const firstDetect = detectPlanShipColumns(grid[0]);
-  const hasHeader =
-    firstDetect.sku !== -1 && (firstDetect.qty !== -1 || firstDetect.dn !== -1);
-
-  if (hasHeader) {
-    return parsePlanRowsFromGrid(grid).rows;
-  }
-
-  // Không có header -> map theo thứ tự 8 cột vàng
-  const out = [];
-  for (const cols of grid) {
-    if (cols.length < 2) continue;
-    const shipDate = parseFlexibleDate(cols[0]);
-    const sku = normalizeText(cols[1]);
-    const qty = parseNumeric(cols[2], 0);
-    const dn = normalizeText(cols[3]);
-    const remark = normalizeText(cols[4]);
-    const country = normalizeText(cols[5]).toUpperCase();
-    const forwarder = normalizeText(cols[6]);
-    const ncuCu = normalizeText(cols[7]).toUpperCase();
-    if (!sku && !dn && qty <= 0) continue;
-    out.push({
-      id: createRowId('ps'),
-      shipDate,
-      sku,
-      qty,
-      dn,
-      remark,
-      country,
-      forwarder,
-      ncuCu,
-    });
-  }
-  return out;
-}
-
-/**
  * Style helpers cho ExcelJS export
  */
 const THIN_BORDER = {
