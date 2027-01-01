@@ -54,6 +54,7 @@ export function Select({
           code: split.code,
           text: split.text,
           badge: opt.badge || '',
+          dot: opt.dot || '',
           disabled: Boolean(opt.disabled),
         };
       }),
@@ -239,6 +240,13 @@ export function Select({
         <span className="ui-select-value">
           {selectedOption ? (
             <>
+              {selectedOption.dot && (
+                <span
+                  className="ui-select-dot"
+                  style={{backgroundColor: selectedOption.dot}}
+                  aria-hidden="true"
+                />
+              )}
               {selectedOption.code && (
                 <span className="ui-select-code">{selectedOption.code}</span>
               )}
@@ -314,6 +322,13 @@ export function Select({
                       onClick={() => selectOption(opt)}
                     >
                       <span className="ui-select-option-main">
+                        {opt.dot && (
+                          <span
+                            className="ui-select-dot"
+                            style={{backgroundColor: opt.dot}}
+                            aria-hidden="true"
+                          />
+                        )}
                         {opt.code && (
                           <span className="ui-select-code is-in-menu">
                             {opt.code}

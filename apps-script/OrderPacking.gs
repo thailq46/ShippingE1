@@ -31,6 +31,124 @@ const DEFAULT_PK_SHEET = 'Check sheet PK';
 const CONFIG_SHEET_NAME = '_AppConfig';
 const MODELS_SHEET_NAME = '_Models';
 const MAPPING_CONFIG_KEY = 'orderPackingColumnMapping';
+const CACHE_TTL_METADATA_SEC = 300; // 5 phút cho metadata (_Models, _AppConfig) — không cache dữ liệu nghiệp vụ
+const CACHE_KEY_MODELS_PREFIX = 'op_models_v1_';
+const CACHE_KEY_APP_CONFIG_PREFIX = 'op_app_config_v1_';
+
+// Memoization trong phạm vi 1 lần thực thi doGet/doPost để tránh gọi openById trùng lặp
+let _openSsMemo = {};
+
+function getScriptCacheSafe() {
+  try {
+    if (typeof CacheService !== 'undefined' && CacheService && typeof CacheService.getScriptCache === 'function') {
+      return CacheService.getScriptCache();
+    }
+  } catch (err) {
+    // Bỏ qua nếu môi trường không hỗ trợ CacheService
+  }
+  return null;
+}
+
+function readCacheJson(key) {
+  const cache = getScriptCacheSafe();
+  if (!cache || !key) return null;
+  try {
+    const raw = cache.get(key);
+    if (!raw) return null;
+    return JSON.parse(raw);
+  } catch (err) {
+    return null;
+  }
+}
+
+function writeCacheJson(key, value, ttlSec) {
+  const cache = getScriptCacheSafe();
+  if (!cache || !key) return false;
+  try {
+    const raw = JSON.stringify(value);
+    if (raw.length > 95000) return false; // Giới hạn 100KB/key của Apps Script CacheService
+    cache.put(key, raw, ttlSec || CACHE_TTL_METADATA_SEC);
+    return true;
+  } catch (err) {
+    return false;
+  }
+}
+
+function invalidateCacheKey(key) {
+  const cache = getScriptCacheSafe();
+  if (!cache || !key) return;
+  try {
+    cache.remove(key);
+  } catch (err) {
+    // Không chặn luồng ghi nếu xóa cache lỗi
+  }
+}
+
+function getSpreadsheetIdSafe(ss) {
+  try {
+    return ss && typeof ss.getId === 'function' ? String(ss.getId() || '') : '';
+  } catch (err) {
+    return '';
+  }
+}
+
+function openSpreadsheetByIdCached(id) {
+  const cleanId = String(id || '').trim();
+  if (!cleanId) return null;
+  if (_openSsMemo[cleanId]) {
+    return _openSsMemo[cleanId];
+  }
+  const ss = SpreadsheetApp.openById(cleanId);
+  if (ss) {
+    _openSsMemo[cleanId] = ss;
+    const actualId = getSpreadsheetIdSafe(ss);
+    if (actualId) _openSsMemo[actualId] = ss;
+  }
+  return ss;
+}
+
+function resetRuntimeCaches() {
+  _openSsMemo = {};
+}
+
+/**
+ * Gom các cột rời rạc {colIndex: value} thành các đoạn liền kề để ghi bằng setValues()
+ * thay vì nhiều lệnh setValue() lẻ — TUYỆT ĐỐI không chạm vào các cột công thức nằm ở giữa.
+ */
+function buildContiguousColSegments(colValueMap) {
+  const cols = Object.keys(colValueMap)
+    .map(function (k) {
+      return Number(k);
+    })
+    .filter(function (c) {
+      return !isNaN(c) && c >= 1;
+    })
+    .sort(function (a, b) {
+      return a - b;
+    });
+  const segments = [];
+  for (let i = 0; i < cols.length; i++) {
+    const col = cols[i];
+    const val = colValueMap[col];
+    const lastSeg = segments.length > 0 ? segments[segments.length - 1] : null;
+    if (lastSeg && col === lastSeg.endCol + 1) {
+      lastSeg.endCol = col;
+      lastSeg.values.push(val);
+    } else {
+      segments.push({startCol: col, endCol: col, values: [val]});
+    }
+  }
+  return segments;
+}
+
+function writeContiguousCells(sheet, rowNum, colValueMap) {
+  const segments = buildContiguousColSegments(colValueMap);
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i];
+    sheet.getRange(rowNum, seg.startCol, 1, seg.values.length).setValues([seg.values]);
+  }
+  return segments.length;
+}
 
 const DEFAULT_COLUMN_MAPPING = {
   dcSource: {
@@ -145,31 +263,55 @@ function buildMappingConfigKey(modelKey) {
   return mk ? MAPPING_CONFIG_KEY + ':' + mk : MAPPING_CONFIG_KEY + ':default';
 }
 
-function readMappingEntryByKeys(ss, candidateKeys) {
-  const sheet = ss ? ss.getSheetByName(CONFIG_SHEET_NAME) : null;
-  if (!sheet || sheet.getLastRow() < 2) return null;
+function readAppConfigMap(ss) {
+  if (!ss) return {};
+  const ssId = getSpreadsheetIdSafe(ss);
+  const cacheKey = ssId ? CACHE_KEY_APP_CONFIG_PREFIX + ssId : '';
+  if (cacheKey) {
+    const cached = readCacheJson(cacheKey);
+    if (cached && typeof cached === 'object' && !Array.isArray(cached)) {
+      return cached;
+    }
+  }
+
+  const sheet = ss.getSheetByName(CONFIG_SHEET_NAME);
+  if (!sheet || sheet.getLastRow() < 2) return {};
   const values = sheet.getRange(2, 1, sheet.getLastRow() - 1, 3).getValues();
+  const map = {};
+  for (let i = 0; i < values.length; i++) {
+    const k = String(values[i][0] || '').trim();
+    if (!k) continue;
+    const rawJson = String(values[i][1] || '').trim();
+    const updatedAt =
+      values[i][2] instanceof Date
+        ? values[i][2].toISOString()
+        : String(values[i][2] || '').trim();
+    if (rawJson && !map[k]) {
+      map[k] = {rawJson: rawJson, updatedAt: updatedAt};
+    }
+  }
+  if (cacheKey && Object.keys(map).length > 0) {
+    writeCacheJson(cacheKey, map, CACHE_TTL_METADATA_SEC);
+  }
+  return map;
+}
+
+function readMappingEntryByKeys(ss, candidateKeys, preloadedMap) {
+  if (!ss || !candidateKeys || candidateKeys.length === 0) return null;
+  const map = preloadedMap || readAppConfigMap(ss);
   for (let k = 0; k < candidateKeys.length; k++) {
     const wanted = candidateKeys[k];
-    for (let i = 0; i < values.length; i++) {
-      if (String(values[i][0] || '').trim() === wanted) {
-        const rawJson = String(values[i][1] || '').trim();
-        const updatedAt =
-          values[i][2] instanceof Date
-            ? values[i][2].toISOString()
-            : String(values[i][2] || '').trim();
-        if (rawJson) {
-          try {
-            const parsed = JSON.parse(rawJson);
-            return {
-              mapping: normalizeColumnMapping(parsed),
-              key: wanted,
-              updatedAt: updatedAt,
-            };
-          } catch (err) {
-            Logger.log('Invalid column mapping JSON in _AppConfig: ' + err);
-          }
-        }
+    const entry = map[wanted];
+    if (entry && entry.rawJson) {
+      try {
+        const parsed = JSON.parse(entry.rawJson);
+        return {
+          mapping: normalizeColumnMapping(parsed),
+          key: wanted,
+          updatedAt: entry.updatedAt || '',
+        };
+      } catch (err) {
+        Logger.log('Invalid column mapping JSON in _AppConfig: ' + err);
       }
     }
   }
@@ -188,22 +330,28 @@ function readColumnMappingFromSheet(targetSs, modelKey, registrySs) {
   const regSs = registrySs || null;
 
   if (regSs) {
-    const regKeys = [];
-    if (mk) regKeys.push(MAPPING_CONFIG_KEY + ':' + mk);
-    const exactMatch = mk ? readMappingEntryByKeys(regSs, regKeys) : null;
-    if (exactMatch) {
-      return {
-        mapping: exactMatch.mapping,
-        source: 'sheet',
-        scope: 'model',
-        configKey: exactMatch.key,
-        updatedAt: exactMatch.updatedAt,
-      };
+    const regMap = readAppConfigMap(regSs);
+    if (mk) {
+      const exactMatch = readMappingEntryByKeys(
+        regSs,
+        [MAPPING_CONFIG_KEY + ':' + mk],
+        regMap,
+      );
+      if (exactMatch) {
+        return {
+          mapping: exactMatch.mapping,
+          source: 'sheet',
+          scope: 'model',
+          configKey: exactMatch.key,
+          updatedAt: exactMatch.updatedAt,
+        };
+      }
     }
-    const defaultMatch = readMappingEntryByKeys(regSs, [
-      MAPPING_CONFIG_KEY + ':default',
-      MAPPING_CONFIG_KEY,
-    ]);
+    const defaultMatch = readMappingEntryByKeys(
+      regSs,
+      [MAPPING_CONFIG_KEY + ':default', MAPPING_CONFIG_KEY],
+      regMap,
+    );
     if (defaultMatch) {
       return {
         mapping: defaultMatch.mapping,
@@ -216,20 +364,24 @@ function readColumnMappingFromSheet(targetSs, modelKey, registrySs) {
   }
 
   // Fallback tương thích ngược nếu cấu hình cũ vẫn nằm trong file model (VD: P26 CGY4 Order Packing)
-  const localKeys = mk
-    ? [MAPPING_CONFIG_KEY + ':' + mk, MAPPING_CONFIG_KEY]
-    : [MAPPING_CONFIG_KEY];
-  const localMatch = readMappingEntryByKeys(targetSs, localKeys);
-  if (localMatch) {
-    const isSeparateRegistry =
-      regSs && targetSs && regSs.getId && targetSs.getId && regSs.getId() !== targetSs.getId();
-    return {
-      mapping: localMatch.mapping,
-      source: isSeparateRegistry ? 'legacy_model_sheet' : 'sheet',
-      scope: isSeparateRegistry ? 'legacy' : 'model',
-      configKey: localMatch.key,
-      updatedAt: localMatch.updatedAt,
-    };
+  const regId = getSpreadsheetIdSafe(regSs);
+  const targetId = getSpreadsheetIdSafe(targetSs);
+  const isSameSs = Boolean(regId && targetId && regId === targetId);
+  if (!isSameSs) {
+    const localKeys = mk
+      ? [MAPPING_CONFIG_KEY + ':' + mk, MAPPING_CONFIG_KEY]
+      : [MAPPING_CONFIG_KEY];
+    const localMatch = readMappingEntryByKeys(targetSs, localKeys);
+    if (localMatch) {
+      const isSeparateRegistry = Boolean(regSs && targetSs && !isSameSs);
+      return {
+        mapping: localMatch.mapping,
+        source: isSeparateRegistry ? 'legacy_model_sheet' : 'sheet',
+        scope: isSeparateRegistry ? 'legacy' : 'model',
+        configKey: localMatch.key,
+        updatedAt: localMatch.updatedAt,
+      };
+    }
   }
 
   return {
@@ -284,6 +436,9 @@ function saveColumnMappingToSheet(targetSs, inputMapping, modelKey, registrySs) 
   sheet
     .getRange(targetRow, 1, 1, 4)
     .setValues([[configKey, jsonStr, nowIso, note]]);
+
+  const destId = getSpreadsheetIdSafe(destSs);
+  if (destId) invalidateCacheKey(CACHE_KEY_APP_CONFIG_PREFIX + destId);
 
   return {
     mapping: mapping,
@@ -502,12 +657,15 @@ function openRegistrySpreadsheet() {
   const cfg = getScriptConfig();
   const regId = extractSpreadsheetIdGs(cfg.registrySpreadsheetId);
   if (regId) {
-    return SpreadsheetApp.openById(regId);
+    return openSpreadsheetByIdCached(regId);
   }
   if (cfg.spreadsheetId) {
-    return SpreadsheetApp.openById(cfg.spreadsheetId);
+    return openSpreadsheetByIdCached(cfg.spreadsheetId);
   }
-  return SpreadsheetApp.getActiveSpreadsheet();
+  const active = SpreadsheetApp.getActiveSpreadsheet();
+  const activeId = getSpreadsheetIdSafe(active);
+  if (activeId) _openSsMemo[activeId] = active;
+  return active;
 }
 
 /**
@@ -522,12 +680,15 @@ function migrateLegacyRegistryToCentralDb() {
     throw new Error('Hãy đặt Script Property REGISTRY_SPREADSHEET_ID (ID file Google Sheets DB chung của Code.gs) trước khi chạy.');
   }
   const legacySs = cfg.spreadsheetId
-    ? SpreadsheetApp.openById(cfg.spreadsheetId)
+    ? openSpreadsheetByIdCached(cfg.spreadsheetId)
     : SpreadsheetApp.getActiveSpreadsheet();
-  const centralSs = SpreadsheetApp.openById(regId);
+  const centralSs = openSpreadsheetByIdCached(regId);
   if (!legacySs || legacySs.getId() === centralSs.getId()) {
     return { ok: true, migratedModels: 0, migratedMapping: false, message: 'Nguồn và đích trùng nhau.' };
   }
+
+  // Đảm bảo tab _Models ở DB chung được tạo trống (không tự seed nhầm ID của SHIPPING[G] vào P26_CGY4)
+  ensureModelsSheet(centralSs, true);
 
   const legacyModels = readModelsFromRegistry(legacySs);
   let migratedModels = 0;
@@ -575,7 +736,7 @@ function openTargetSpreadsheet(overrideSpreadsheetId) {
   const customId = extractSpreadsheetIdGs(overrideSpreadsheetId);
   if (customId) {
     try {
-      return SpreadsheetApp.openById(customId);
+      return openSpreadsheetByIdCached(customId);
     } catch (err) {
       throw new Error('MODEL_SPREADSHEET_ACCESS_DENIED: ' + (err && err.message ? err.message : customId));
     }
@@ -613,7 +774,7 @@ function makeDefaultLegacyModelGs(registrySs) {
   };
 }
 
-function ensureModelsSheet(registrySs) {
+function ensureModelsSheet(registrySs, skipSeed) {
   let sheet = registrySs.getSheetByName(MODELS_SHEET_NAME);
   if (!sheet) {
     sheet = registrySs.insertSheet(MODELS_SHEET_NAME);
@@ -633,25 +794,36 @@ function ensureModelsSheet(registrySs) {
     sheet.getRange(1, 1, 1, header.length).setFontWeight('bold');
     sheet.setFrozenRows(1);
 
-    // Tự seed model mặc định P26 · CGY4 để thêm 4CS4 không làm mất file cũ!
-    const legacy = makeDefaultLegacyModelGs(registrySs);
-    sheet.getRange(2, 1, 1, header.length).setValues([[
-      legacy.modelKey,
-      legacy.project,
-      legacy.modelName,
-      legacy.spreadsheetId,
-      legacy.a1SheetName,
-      legacy.planSheetName,
-      legacy.pkSheetName,
-      legacy.status,
-      legacy.color,
-      new Date().toISOString(),
-    ]]);
+    // Tự seed model mặc định P26 · CGY4 khi chưa có dữ liệu (bỏ qua khi migrate để tránh ghi nhầm ID DB chung)
+    if (!skipSeed) {
+      const legacy = makeDefaultLegacyModelGs(registrySs);
+      sheet.getRange(2, 1, 1, header.length).setValues([[
+        legacy.modelKey,
+        legacy.project,
+        legacy.modelName,
+        legacy.spreadsheetId,
+        legacy.a1SheetName,
+        legacy.planSheetName,
+        legacy.pkSheetName,
+        legacy.status,
+        legacy.color,
+        new Date().toISOString(),
+      ]]);
+    }
   }
   return sheet;
 }
 
 function readModelsFromRegistry(registrySs) {
+  const regId = getSpreadsheetIdSafe(registrySs);
+  const cacheKey = regId ? CACHE_KEY_MODELS_PREFIX + regId : '';
+  if (cacheKey) {
+    const cached = readCacheJson(cacheKey);
+    if (Array.isArray(cached) && cached.length > 0) {
+      return cached;
+    }
+  }
+
   const sheet = registrySs.getSheetByName(MODELS_SHEET_NAME);
   if (!sheet) {
     return [makeDefaultLegacyModelGs(registrySs)];
@@ -683,7 +855,11 @@ function readModelsFromRegistry(registrySs) {
       isLegacyDefault: false,
     });
   }
-  return list.length > 0 ? list : [makeDefaultLegacyModelGs(registrySs)];
+  if (list.length > 0) {
+    if (cacheKey) writeCacheJson(cacheKey, list, CACHE_TTL_METADATA_SEC);
+    return list;
+  }
+  return [makeDefaultLegacyModelGs(registrySs)];
 }
 
 function upsertModelInRegistry(registrySs, rawPayload) {
@@ -757,6 +933,8 @@ function upsertModelInRegistry(registrySs, rawPayload) {
   ];
   const writeRow = targetRow !== -1 ? targetRow : Math.max(2, lastRow + 1);
   sheet.getRange(writeRow, 1, 1, 10).setValues([rowVals]);
+  const regId = getSpreadsheetIdSafe(registrySs);
+  if (regId) invalidateCacheKey(CACHE_KEY_MODELS_PREFIX + regId);
 
   return {
     ok: true,
@@ -791,6 +969,8 @@ function setModelStatusInRegistry(registrySs, modelKey, nextStatus) {
       const nowIso = new Date().toISOString();
       sheet.getRange(i + 2, 8, 1, 1).setValue(status);
       sheet.getRange(i + 2, 10, 1, 1).setValue(nowIso);
+      const regId = getSpreadsheetIdSafe(registrySs);
+      if (regId) invalidateCacheKey(CACHE_KEY_MODELS_PREFIX + regId);
       return {
         ok: true,
         modelKey: key,
@@ -809,7 +989,7 @@ function inspectSpreadsheetById(spreadsheetIdInput) {
   }
   let targetSs;
   try {
-    targetSs = SpreadsheetApp.openById(id);
+    targetSs = openSpreadsheetByIdCached(id);
   } catch (err) {
     return {
       ok: false,
@@ -1997,39 +2177,56 @@ function doPost(e) {
         });
       }
 
-      // Đọc giá trị THỰC TẾ trên sheet ngay lúc giữ lock để không mất Remark gốc hoặc thay đổi từ người khác
+      // Đọc toàn bộ dòng Plan ship trong 1 lần RPC duy nhất (thay vì 8 lần getValue() lẻ)
+      const planMaxCol = Math.max(
+        pCols.shipDate,
+        pCols.sku,
+        pCols.qty,
+        pCols.dn,
+        pCols.remark,
+        pCols.country,
+        pCols.forwarder,
+        pCols.ncuCu,
+        1,
+      );
+      const rawPlanRow = planSheet
+        .getRange(targetPlanRow, 1, 1, planMaxCol)
+        .getValues()[0];
+      const readPlanCell = function (col) {
+        return col >= 1 ? rawPlanRow[col - 1] : '';
+      };
       const currentRowOnSheet = {
         shipDate:
           pCols.shipDate >= 1
-            ? toIsoDate(planSheet.getRange(targetPlanRow, pCols.shipDate).getValue(), tz)
+            ? toIsoDate(readPlanCell(pCols.shipDate), tz)
             : '',
         sku:
           pCols.sku >= 1
-            ? cleanCellText(planSheet.getRange(targetPlanRow, pCols.sku).getValue()).toUpperCase()
+            ? cleanCellText(readPlanCell(pCols.sku)).toUpperCase()
             : '',
         qty:
           pCols.qty >= 1
-            ? toNumber(planSheet.getRange(targetPlanRow, pCols.qty).getValue(), 0)
+            ? toNumber(readPlanCell(pCols.qty), 0)
             : 0,
         dn:
           pCols.dn >= 1
-            ? cleanCellText(planSheet.getRange(targetPlanRow, pCols.dn).getValue())
+            ? cleanCellText(readPlanCell(pCols.dn))
             : '',
         remark:
           pCols.remark >= 1
-            ? cleanCellText(planSheet.getRange(targetPlanRow, pCols.remark).getValue())
+            ? cleanCellText(readPlanCell(pCols.remark))
             : '',
         country:
           pCols.country >= 1
-            ? cleanCellText(planSheet.getRange(targetPlanRow, pCols.country).getValue()).toUpperCase()
+            ? cleanCellText(readPlanCell(pCols.country)).toUpperCase()
             : '',
         forwarder:
           pCols.forwarder >= 1
-            ? cleanCellText(planSheet.getRange(targetPlanRow, pCols.forwarder).getValue())
+            ? cleanCellText(readPlanCell(pCols.forwarder))
             : '',
         ncuCu:
           pCols.ncuCu >= 1
-            ? cleanCellText(planSheet.getRange(targetPlanRow, pCols.ncuCu).getValue()).toUpperCase()
+            ? cleanCellText(readPlanCell(pCols.ncuCu)).toUpperCase()
             : '',
       };
 
@@ -2058,42 +2255,27 @@ function doPost(e) {
         500,
       );
 
-      // Ghi đè đúng các cột input trên Plan ship (không đụng cột công thức!)
+      // Gom các cột input liền kề thành ít lần setValues() nhất (tuyệt đối không chạm cột công thức!)
+      const planWriteMap = {};
       if (pCols.shipDate >= 1 && nextRowClean.shipDate) {
-        const dCell = planSheet.getRange(targetPlanRow, pCols.shipDate, 1, 1);
-        dCell.setValue(parseIsoDateForSheet(nextRowClean.shipDate));
-        dCell.setNumberFormat('mm/dd/yyyy');
+        planWriteMap[pCols.shipDate] = parseIsoDateForSheet(nextRowClean.shipDate);
       }
-      if (pCols.sku >= 1) {
-        planSheet.getRange(targetPlanRow, pCols.sku, 1, 1).setValue(nextRowClean.sku);
-      }
-      if (pCols.qty >= 1) {
-        planSheet.getRange(targetPlanRow, pCols.qty, 1, 1).setValue(nextRowClean.qty);
-      }
-      if (pCols.dn >= 1) {
+      if (pCols.sku >= 1) planWriteMap[pCols.sku] = nextRowClean.sku;
+      if (pCols.qty >= 1) planWriteMap[pCols.qty] = nextRowClean.qty;
+      if (pCols.dn >= 1) planWriteMap[pCols.dn] = normalizeDnValue(nextRowClean.dn);
+      if (pCols.remark >= 1) planWriteMap[pCols.remark] = mergedRemark;
+      if (pCols.country >= 1) planWriteMap[pCols.country] = nextRowClean.country;
+      if (pCols.forwarder >= 1) planWriteMap[pCols.forwarder] = nextRowClean.forwarder;
+      if (pCols.ncuCu >= 1) planWriteMap[pCols.ncuCu] = nextRowClean.ncuCu;
+      writeContiguousCells(planSheet, targetPlanRow, planWriteMap);
+      if (
+        pCols.shipDate >= 1 &&
+        nextRowClean.shipDate &&
+        nextRowClean.shipDate !== currentRowOnSheet.shipDate
+      ) {
         planSheet
-          .getRange(targetPlanRow, pCols.dn, 1, 1)
-          .setValue(normalizeDnValue(nextRowClean.dn));
-      }
-      if (pCols.remark >= 1) {
-        planSheet
-          .getRange(targetPlanRow, pCols.remark, 1, 1)
-          .setValue(mergedRemark);
-      }
-      if (pCols.country >= 1) {
-        planSheet
-          .getRange(targetPlanRow, pCols.country, 1, 1)
-          .setValue(nextRowClean.country);
-      }
-      if (pCols.forwarder >= 1) {
-        planSheet
-          .getRange(targetPlanRow, pCols.forwarder, 1, 1)
-          .setValue(nextRowClean.forwarder);
-      }
-      if (pCols.ncuCu >= 1) {
-        planSheet
-          .getRange(targetPlanRow, pCols.ncuCu, 1, 1)
-          .setValue(nextRowClean.ncuCu);
+          .getRange(targetPlanRow, pCols.shipDate, 1, 1)
+          .setNumberFormat('mm/dd/yyyy');
       }
 
       // Đồng bộ & chia lại pallet tại chỗ trên Check sheet PK (hỗ trợ ĐẦU / GIỮA / CUỐI / RỜI RẠC!)
@@ -2844,20 +3026,58 @@ function sanitizeA1Payload(raw) {
   };
 }
 
+function buildA1InputColMap(layout, item) {
+  const map = {};
+  if (layout.model >= 1) map[layout.model] = item.model;
+  if (layout.sku >= 1) map[layout.sku] = item.sku;
+  if (layout.ct >= 1) map[layout.ct] = item.ct;
+  if (layout.boxLayer >= 1) map[layout.boxLayer] = item.boxPerLayer;
+  if (layout.layerPl >= 1) map[layout.layerPl] = item.layerPerPallet;
+  if (layout.boxSize >= 1) map[layout.boxSize] = item.boxSize;
+  if (layout.palletSize >= 1) map[layout.palletSize] = item.palletSize;
+  if (layout.emptyBox >= 1) map[layout.emptyBox] = item.emptyBoxDim;
+  if (layout.lid >= 1) map[layout.lid] = item.lidDim;
+  if (layout.sleeve >= 1) map[layout.sleeve] = item.sleeveDim;
+  if (layout.cornerTop1 >= 1) map[layout.cornerTop1] = item.cornerTop1Dim;
+  if (layout.cornerTop2 >= 1) map[layout.cornerTop2] = item.cornerTop2Dim;
+  if (layout.cornerSide >= 1) map[layout.cornerSide] = item.cornerSideDim;
+  return map;
+}
+
+/**
+ * Ghi gộp các cột input của Master A1 + tự điền Box/PL & Q'ty/pallet (chỉ khi ô chưa có công thức)
+ * bằng số lần gọi RPC tối thiểu (gom theo đoạn cột liền kề, không bao giờ ghi đè công thức!).
+ */
+function writeA1RowBatched(sheet, layout, rowNum, item, includeComputed) {
+  const writeMap = buildA1InputColMap(layout, item);
+  if (includeComputed) {
+    const boxPerPl = item.boxPerLayer * item.layerPerPallet;
+    const qtyPerPl = boxPerPl * item.ct;
+    const computedCols = [];
+    if (layout.boxPl >= 1) computedCols.push({col: layout.boxPl, val: boxPerPl});
+    if (layout.qtyPl >= 1) computedCols.push({col: layout.qtyPl, val: qtyPerPl});
+    if (computedCols.length > 0) {
+      const minC = Math.min.apply(null, computedCols.map(function (c) { return c.col; }));
+      const maxC = Math.max.apply(null, computedCols.map(function (c) { return c.col; }));
+      const fRange = sheet.getRange(rowNum, minC, 1, maxC - minC + 1);
+      const formulas =
+        fRange && typeof fRange.getFormulas === 'function'
+          ? (fRange.getFormulas()[0] || [])
+          : [];
+      for (let i = 0; i < computedCols.length; i++) {
+        const c = computedCols[i];
+        const f = formulas[c.col - minC];
+        if (!f) {
+          writeMap[c.col] = c.val;
+        }
+      }
+    }
+  }
+  return writeContiguousCells(sheet, rowNum, writeMap);
+}
+
 function writeA1InputCells(sheet, layout, rowNum, item) {
-  sheet.getRange(rowNum, layout.model, 1, 1).setValue(item.model);
-  sheet.getRange(rowNum, layout.sku, 1, 1).setValue(item.sku);
-  sheet.getRange(rowNum, layout.ct, 1, 1).setValue(item.ct);
-  sheet.getRange(rowNum, layout.boxLayer, 1, 1).setValue(item.boxPerLayer);
-  sheet.getRange(rowNum, layout.layerPl, 1, 1).setValue(item.layerPerPallet);
-  if (layout.boxSize >= 1) sheet.getRange(rowNum, layout.boxSize, 1, 1).setValue(item.boxSize);
-  if (layout.palletSize >= 1) sheet.getRange(rowNum, layout.palletSize, 1, 1).setValue(item.palletSize);
-  if (layout.emptyBox >= 1) sheet.getRange(rowNum, layout.emptyBox, 1, 1).setValue(item.emptyBoxDim);
-  if (layout.lid >= 1) sheet.getRange(rowNum, layout.lid, 1, 1).setValue(item.lidDim);
-  if (layout.sleeve >= 1) sheet.getRange(rowNum, layout.sleeve, 1, 1).setValue(item.sleeveDim);
-  if (layout.cornerTop1 >= 1) sheet.getRange(rowNum, layout.cornerTop1, 1, 1).setValue(item.cornerTop1Dim);
-  if (layout.cornerTop2 >= 1) sheet.getRange(rowNum, layout.cornerTop2, 1, 1).setValue(item.cornerTop2Dim);
-  if (layout.cornerSide >= 1) sheet.getRange(rowNum, layout.cornerSide, 1, 1).setValue(item.cornerSideDim);
+  return writeA1RowBatched(sheet, layout, rowNum, item, false);
 }
 
 /**
@@ -2867,17 +3087,27 @@ function writeA1InputCells(sheet, layout, rowNum, item) {
 function ensureA1ComputedValues(sheet, layout, rowNum, item) {
   const boxPerPl = item.boxPerLayer * item.layerPerPallet;
   const qtyPerPl = boxPerPl * item.ct;
-  if (layout.boxPl >= 1) {
-    const f = sheet.getRange(rowNum, layout.boxPl, 1, 1).getFormulas()[0][0];
-    if (!f) {
-      sheet.getRange(rowNum, layout.boxPl, 1, 1).setValue(boxPerPl);
+  const computedCols = [];
+  if (layout.boxPl >= 1) computedCols.push({col: layout.boxPl, val: boxPerPl});
+  if (layout.qtyPl >= 1) computedCols.push({col: layout.qtyPl, val: qtyPerPl});
+  if (computedCols.length === 0) return;
+
+  const minC = Math.min.apply(null, computedCols.map(function (c) { return c.col; }));
+  const maxC = Math.max.apply(null, computedCols.map(function (c) { return c.col; }));
+  const fRange = sheet.getRange(rowNum, minC, 1, maxC - minC + 1);
+  const formulas =
+    fRange && typeof fRange.getFormulas === 'function'
+      ? (fRange.getFormulas()[0] || [])
+      : [];
+  const writeMap = {};
+  for (let i = 0; i < computedCols.length; i++) {
+    const c = computedCols[i];
+    if (!formulas[c.col - minC]) {
+      writeMap[c.col] = c.val;
     }
   }
-  if (layout.qtyPl >= 1) {
-    const f = sheet.getRange(rowNum, layout.qtyPl, 1, 1).getFormulas()[0][0];
-    if (!f) {
-      sheet.getRange(rowNum, layout.qtyPl, 1, 1).setValue(qtyPerPl);
-    }
+  if (Object.keys(writeMap).length > 0) {
+    writeContiguousCells(sheet, rowNum, writeMap);
   }
 }
 
@@ -2933,11 +3163,28 @@ function detectPlanRowConflict(currentRow, expectedSnapshot, rowNumber) {
 }
 
 function readA1RowSnapshot(sheet, layout, rowNum) {
+  const maxCol = Math.max(
+    layout.model || 0,
+    layout.sku || 0,
+    layout.ct || 0,
+    layout.boxLayer || 0,
+    layout.layerPl || 0,
+    layout.boxSize || 0,
+    layout.palletSize || 0,
+    layout.emptyBox || 0,
+    layout.lid || 0,
+    layout.sleeve || 0,
+    layout.cornerTop1 || 0,
+    layout.cornerTop2 || 0,
+    layout.cornerSide || 0,
+    1,
+  );
+  const rowValues = sheet.getRange(rowNum, 1, 1, maxCol).getValues()[0] || [];
   const readText = function (col) {
-    return col >= 1 ? cleanCellText(sheet.getRange(rowNum, col, 1, 1).getValue()) : '';
+    return col >= 1 ? cleanCellText(rowValues[col - 1]) : '';
   };
   const readNum = function (col) {
-    return col >= 1 ? toNumber(sheet.getRange(rowNum, col, 1, 1).getValue(), 0) : 0;
+    return col >= 1 ? toNumber(rowValues[col - 1], 0) : 0;
   };
   return {
     model: readText(layout.model).toUpperCase(),
@@ -3052,8 +3299,7 @@ function upsertA1RowOnSheet(sheet, mode, originalMatch, rawData, options) {
     if (existingRowForNewSku !== -1 && existingRowForNewSku !== targetRow) {
       return {ok: false, error: 'SKU_EXISTS: ' + item.sku};
     }
-    writeA1InputCells(sheet, layout, targetRow, item);
-    ensureA1ComputedValues(sheet, layout, targetRow, item);
+    writeA1RowBatched(sheet, layout, targetRow, item, true);
     return {ok: true, mode: 'update', rowNumber: targetRow, item: item};
   }
 
@@ -3065,9 +3311,10 @@ function upsertA1RowOnSheet(sheet, mode, originalMatch, rawData, options) {
   const lastDataRow = findLastDataRowByCols(sheet, [layout.sku], layout.minDataRow);
   const newRow = lastDataRow + 1;
   const templateRow = lastDataRow >= layout.minDataRow ? lastDataRow : layout.minDataRow;
-  writeA1InputCells(sheet, layout, newRow, item);
 
-  // Kéo công thức ở các cột tính toán (Box/PL, Q'ty/pallet, ...) xuống dòng mới
+  // Ghi gộp input trước để dòng mới tồn tại đầy đủ trên sheet (tương thích mock/Sheets),
+  // rồi mới kéo công thức và điền Box/PL / Q'ty/pallet (chỉ khi ô chưa có công thức).
+  writeA1RowBatched(sheet, layout, newRow, item, false);
   const formulaRanges = buildFormulaRangesExcludingCols(layout.lastCol, inputCols);
   ensureFormulasInRanges(sheet, templateRow, newRow, 1, formulaRanges, layout.minDataRow);
   ensureA1ComputedValues(sheet, layout, newRow, item);

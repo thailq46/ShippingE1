@@ -155,6 +155,57 @@ const EMPTY_A1_FORM = {
   cornerSideDim: '',
 };
 
+const SKELETON_ROW_WIDTHS = [
+  ['52%', '74%', '66%', '88%', '56%', '72%', '62%', '70%'],
+  ['52%', '62%', '82%', '76%', '64%', '68%', '74%', '54%'],
+  ['52%', '80%', '70%', '92%', '52%', '78%', '58%', '66%'],
+  ['52%', '68%', '74%', '84%', '60%', '62%', '78%', '58%'],
+  ['52%', '76%', '64%', '90%', '54%', '74%', '66%', '72%'],
+  ['52%', '60%', '80%', '78%', '62%', '70%', '72%', '50%'],
+  ['52%', '72%', '68%', '86%', '58%', '76%', '60%', '68%'],
+  ['52%', '66%', '76%', '82%', '56%', '64%', '70%', '60%'],
+];
+
+function TableLoadingSkeleton({ title, subtitle, rows = 7, compact = false }) {
+  return (
+    <div
+      className={`op-table-skeleton${compact ? ' is-compact' : ''}`}
+      role="status"
+      aria-live="polite"
+      aria-busy="true"
+    >
+      <div className="op-table-skeleton-bar" aria-hidden="true" />
+      <div className="op-table-skeleton-status">
+        <span className="op-table-skeleton-status-icon" aria-hidden="true">
+          <RefreshCw size={14} className="op-spin" />
+        </span>
+        <div className="op-table-skeleton-status-text">
+          <strong>{title}</strong>
+          <span>{subtitle}</span>
+        </div>
+      </div>
+      <div className="op-table-skeleton-grid" aria-hidden="true">
+        <div className="op-table-skeleton-row is-head">
+          {['48%', '68%', '60%', '74%', '52%', '64%', '56%', '62%'].map((w, i) => (
+            <span key={i} className="op-skeleton-bone" style={{ width: w }} />
+          ))}
+        </div>
+        {SKELETON_ROW_WIDTHS.slice(0, rows).map((widths, rIdx) => (
+          <div key={rIdx} className="op-table-skeleton-row">
+            {widths.map((w, cIdx) => (
+              <span
+                key={cIdx}
+                className="op-skeleton-bone"
+                style={{ width: w, animationDelay: `${(rIdx * 60 + cIdx * 20) % 420}ms` }}
+              />
+            ))}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function OrderPackingPage({ store, auth, onOpenLogin, showToast }) {
   const confirm = useConfirm();
   const canEdit = Boolean(store.canEdit);
@@ -809,50 +860,46 @@ export function OrderPackingPage({ store, auth, onOpenLogin, showToast }) {
         <div className="op-hero-left">
           <div className="op-hero-title-row">
             <h2 className="op-hero-title">Order Packing &amp; Chia Pallet</h2>
-            <span
-              className="op-model-active-badge"
-              style={{
-                borderColor: store.activeModel?.color || '#6366f1',
-                color: store.activeModel?.color || '#6366f1',
-              }}
-              title="Dự án · Model đang mở"
-            >
-              <span
-                className="op-model-dot"
-                style={{ backgroundColor: store.activeModel?.color || '#6366f1' }}
-              />
-              {formatModelBadgeLabel(store.activeModel)}
-            </span>
-            {modelGroups.projects.length > 0 && (
+            {modelGroups.projects.length > 0 ? (
               <div className="op-model-switcher">
-                <select
-                  className="op-model-select"
-                  aria-label="Chọn dự án"
-                  value={activeProject}
-                  onChange={(e) => {
-                    const nextProj = e.target.value;
-                    const first = (modelGroups.byProject[nextProj] || [])[0];
-                    if (first) handleSwitchModelClean(first.modelKey, first);
-                  }}
+                <div
+                  className="op-model-switcher-pill"
+                  role="group"
+                  aria-label="Chọn dự án và Model"
                 >
-                  {modelGroups.projects.map((p) => (
-                    <option key={p} value={p}>
-                      {p}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  className="op-model-select"
-                  aria-label="Chọn Model"
-                  value={store.activeModelKey || ''}
-                  onChange={(e) => handleSwitchModelClean(e.target.value)}
-                >
-                  {activeProjectModels.map((m) => (
-                    <option key={m.modelKey} value={m.modelKey}>
-                      {m.modelName}
-                    </option>
-                  ))}
-                </select>
+                  <Select
+                    size="pill"
+                    className="op-model-select-trigger is-project"
+                    ariaLabel="Chọn dự án"
+                    menuMinWidth={142}
+                    searchable={modelGroups.projects.length >= 8}
+                    value={activeProject}
+                    options={modelGroups.projects.map((p) => ({
+                      value: p,
+                      label: p,
+                      badge: `${(modelGroups.byProject[p] || []).length}`,
+                    }))}
+                    onChange={(nextProj) => {
+                      const first = (modelGroups.byProject[nextProj] || [])[0];
+                      if (first) handleSwitchModelClean(first.modelKey, first);
+                    }}
+                  />
+                  <span className="op-model-switcher-divider" aria-hidden="true" />
+                  <Select
+                    size="pill"
+                    className="op-model-select-trigger is-model"
+                    ariaLabel="Chọn Model"
+                    menuMinWidth={172}
+                    searchable={activeProjectModels.length >= 8}
+                    value={store.activeModelKey || ''}
+                    options={activeProjectModels.map((m) => ({
+                      value: m.modelKey,
+                      label: m.modelName,
+                      dot: m.color || '#6366f1',
+                    }))}
+                    onChange={(nextKey) => handleSwitchModelClean(nextKey)}
+                  />
+                </div>
                 {canEdit && (
                   <button
                     type="button"
@@ -865,6 +912,21 @@ export function OrderPackingPage({ store, auth, onOpenLogin, showToast }) {
                   </button>
                 )}
               </div>
+            ) : (
+              <span
+                className="op-model-active-badge"
+                style={{
+                  borderColor: store.activeModel?.color || '#6366f1',
+                  color: store.activeModel?.color || '#6366f1',
+                }}
+                title="Dự án · Model đang mở"
+              >
+                <span
+                  className="op-model-dot"
+                  style={{ backgroundColor: store.activeModel?.color || '#6366f1' }}
+                />
+                {formatModelBadgeLabel(store.activeModel)}
+              </span>
             )}
             {store.isLiveDb && (
               <span
@@ -1149,9 +1211,16 @@ export function OrderPackingPage({ store, auth, onOpenLogin, showToast }) {
         )}
       </div>
 
-      {/* Empty State when no Plan ship data */}
+      {/* Loading Skeleton or Empty State when no Plan ship data */}
       {(activeTab === 'plan' || activeTab === 'pk' || activeTab === 'summary') &&
-        store.planRows.length === 0 && (
+        store.planRows.length === 0 &&
+        (store.isSyncing || store.syncStatus === 'syncing' ? (
+          <TableLoadingSkeleton
+            title={`Đang tải dữ liệu ${formatModelBadgeLabel(store.activeModel)} từ Google Sheets...`}
+            subtitle="Vui lòng chờ giây lát, hệ thống đang đồng bộ Plan ship, Check sheet PK & Master A1."
+            rows={7}
+          />
+        ) : (
           <div className="op-dropzone">
             <div className="op-dropzone-icon">
               <Sheet size={22} />
@@ -1195,11 +1264,14 @@ export function OrderPackingPage({ store, auth, onOpenLogin, showToast }) {
               )}
             </div>
           </div>
-        )}
+        ))}
 
       {/* ---------------- TAB 1: PLAN SHIP ---------------- */}
       {activeTab === 'plan' && store.planRows.length > 0 && (
         <section className="op-panel">
+          {(store.isSyncing || store.syncStatus === 'syncing') && (
+            <div className="op-panel-loading-bar" aria-hidden="true" />
+          )}
           <div className="op-toolbar">
             <div className="op-filters">
               <div className="op-search-box">
@@ -1433,6 +1505,9 @@ export function OrderPackingPage({ store, auth, onOpenLogin, showToast }) {
       {/* ---------------- TAB 2: CHECK SHEET PK ---------------- */}
       {activeTab === 'pk' && store.planRows.length > 0 && (
         <section className="op-panel">
+          {(store.isSyncing || store.syncStatus === 'syncing') && (
+            <div className="op-panel-loading-bar" aria-hidden="true" />
+          )}
           <div className="op-toolbar">
             <div className="op-filters">
               <div className="op-search-box">
@@ -1699,6 +1774,9 @@ export function OrderPackingPage({ store, auth, onOpenLogin, showToast }) {
       {/* ---------------- TAB 3: SUMMARY MATRIX (Sheet4) ---------------- */}
       {activeTab === 'summary' && store.planRows.length > 0 && (
         <section className="op-panel">
+          {(store.isSyncing || store.syncStatus === 'syncing') && (
+            <div className="op-panel-loading-bar" aria-hidden="true" />
+          )}
           <div className="op-legend-row">
             <span>
               Ma trận tổng hợp số lượng từ <strong>Check sheet PK</strong> theo{' '}
@@ -1767,6 +1845,9 @@ export function OrderPackingPage({ store, auth, onOpenLogin, showToast }) {
       {/* ---------------- TAB 4: MASTER A1 ---------------- */}
       {activeTab === 'a1' && (
         <section className="op-panel">
+          {(store.isSyncing || store.syncStatus === 'syncing') && store.a1Rows.length > 0 && (
+            <div className="op-panel-loading-bar" aria-hidden="true" />
+          )}
           <div className="op-toolbar">
             <div className="op-filters">
               <div className="op-search-box">
@@ -1795,11 +1876,20 @@ export function OrderPackingPage({ store, auth, onOpenLogin, showToast }) {
           </div>
 
           {store.a1Rows.length === 0 ? (
-            <div className="op-empty">
-              Chưa có dữ liệu Master A1. Hãy kết nối <strong>Google Sheets</strong> và bấm{' '}
-              <strong>Làm mới</strong> để tải sheet <code>A1</code>, hoặc bấm{' '}
-              <strong>Thêm SKU</strong> để thêm thủ công.
-            </div>
+            store.isSyncing || store.syncStatus === 'syncing' ? (
+              <TableLoadingSkeleton
+                title={`Đang tải dữ liệu Master A1 (${formatModelBadgeLabel(store.activeModel)})...`}
+                subtitle="Vui lòng chờ giây lát, hệ thống đang đọc quy cách đóng gói từ Google Sheets."
+                rows={6}
+                compact
+              />
+            ) : (
+              <div className="op-empty">
+                Chưa có dữ liệu Master A1. Hãy kết nối <strong>Google Sheets</strong> và bấm{' '}
+                <strong>Làm mới</strong> để tải sheet <code>A1</code>, hoặc bấm{' '}
+                <strong>Thêm SKU</strong> để thêm thủ công.
+              </div>
+            )
           ) : (
             <>
               <div className="op-table-wrap">

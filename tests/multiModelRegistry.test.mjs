@@ -338,8 +338,8 @@ test('Frontend sync, store, and page wire spreadsheetId routing and clean state 
 
   // Page mounts ModelManagerModal and resets filters/copy mode when switching models
   assert.match(pageSrc, /<ModelManagerModal/);
-  assert.match(pageSrc, /aria-label="Chọn dự án"/);
-  assert.match(pageSrc, /aria-label="Chọn Model"/);
+  assert.match(pageSrc, /aria(?:-label|Label)="Chọn dự án"/);
+  assert.match(pageSrc, /aria(?:-label|Label)="Chọn Model"/);
   assert.match(pageSrc, /setPkCopyMode\(false\);/);
   assert.match(pageSrc, /setPkSelectedIds\(new Set\(\)\);/);
 });
