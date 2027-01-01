@@ -1083,7 +1083,9 @@ export function useOrderPackingStore(showToast, auth) {
             const pkInfo = res.pkResult || {};
             const pkMsg = pkInfo.synced
               ? ` · PK: ${pkInfo.action === 'expand' ? `chèn thêm ${pkInfo.inserted} dòng` : pkInfo.action === 'shrink' ? `xóa ${pkInfo.deleted} dòng thừa` : pkInfo.action === 'append' ? `nối ${pkInfo.inserted} dòng` : 'cập nhật tại chỗ'}`
-              : '';
+              : pkInfo.reason === 'AMBIGUOUS_DUPLICATE_SKU_DN'
+                ? ` · Lưu ý: Check sheet PK chưa tự đồng bộ vì có ${pkInfo.duplicateCount || 2} dòng trùng SKU + DN (đã bảo vệ dòng anh em).`
+                : '';
             showToast?.(
               `Đã cập nhật dòng ${res.planRowNumber} trên Google Sheets${pkMsg}!`,
             );

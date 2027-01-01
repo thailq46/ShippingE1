@@ -2317,6 +2317,15 @@ function doPost(e) {
             finalIndices: [],
           };
         } else {
+          const dupPlanCount = oldDnForPk
+            ? countPlanRowsBySkuDn(
+                planSheet,
+                pCols,
+                planMinRow,
+                oldSkuForPk,
+                oldDnForPk,
+              )
+            : 0;
           const oldIndices = oldDnForPk
             ? findPkRowIndicesForTarget(
                 pkSheet,
@@ -2327,29 +2336,60 @@ function doPost(e) {
                 oldSkuForPk,
               )
             : [];
-          const normalizedPkRows = newPkRows.map(function (p) {
-            return {
-              sku: nextRowClean.sku,
-              dn: p.dn || nextRowClean.dn,
-              palletQty: Number(p.palletQty) || 0,
+
+          // Bảo vệ dữ liệu thật (VD: PKK4 GA10868-US|86760320, 4CS4 GA11581-US|86764017):
+          // nếu Plan ship có >= 2 dòng trùng cùng (SKU + DN), KHÔNG được xóa/ghi đè toàn bộ dòng anh em trên Check sheet PK!
+          let safeIndices = oldIndices;
+          let ambiguousDuplicate = false;
+          if (dupPlanCount > 1 && oldIndices.length > 0) {
+            const matchedSingle = pickUniquePkRowByQty(
+              pkSheet,
+              oldIndices,
+              colPkQty,
+              currentRowOnSheet.qty,
+            );
+            if (matchedSingle.length === 1) {
+              safeIndices = matchedSingle;
+            } else {
+              ambiguousDuplicate = true;
+            }
+          }
+
+          if (ambiguousDuplicate) {
+            pkResult = {
+              synced: false,
+              reason: 'AMBIGUOUS_DUPLICATE_SKU_DN',
+              duplicateCount: dupPlanCount,
+              action: 'skipped',
+              inserted: 0,
+              deleted: 0,
+              finalIndices: oldIndices,
             };
-          });
-          const resSync = syncPkRowsInPlace(
-            pkSheet,
-            oldIndices,
-            normalizedPkRows,
-            colPkDn,
-            colPkQty,
-            pkMinRow,
-          );
-          pkResult = {
-            synced: true,
-            reason: '',
-            action: resSync.action,
-            inserted: resSync.inserted,
-            deleted: resSync.deleted,
-            finalIndices: resSync.finalIndices,
-          };
+          } else {
+            const normalizedPkRows = newPkRows.map(function (p) {
+              return {
+                sku: nextRowClean.sku,
+                dn: p.dn || nextRowClean.dn,
+                palletQty: Number(p.palletQty) || 0,
+              };
+            });
+            const resSync = syncPkRowsInPlace(
+              pkSheet,
+              safeIndices,
+              normalizedPkRows,
+              colPkDn,
+              colPkQty,
+              pkMinRow,
+            );
+            pkResult = {
+              synced: true,
+              reason: '',
+              action: resSync.action,
+              inserted: resSync.inserted,
+              deleted: resSync.deleted,
+              finalIndices: resSync.finalIndices,
+            };
+          }
         }
       }
 
@@ -2630,6 +2670,43 @@ function findPlanRowForUpdate(planSheet, cols, minDataRow, originalMatch, tz) {
  * Tìm tất cả các dòng trên Check sheet PK khớp với (oldDn, oldSku).
  * Tuyệt đối không quét bằng DN rỗng để tránh sửa nhầm các dòng trống!
  */
+function countPlanRowsBySkuDn(planSheet, cols, minDataRow, sku, dn) {
+  const dnKey = normMatchKey(dn);
+  const skuKey = normMatchKey(sku);
+  if (!dnKey || !skuKey) return 0;
+  const maxRow = planSheet.getLastRow();
+  if (maxRow < minDataRow) return 0;
+  const maxCol = Math.max(cols.sku || 1, cols.dn || 1, 1);
+  const values = planSheet
+    .getRange(minDataRow, 1, maxRow - minDataRow + 1, maxCol)
+    .getValues();
+  let count = 0;
+  for (let i = 0; i < values.length; i++) {
+    const rSku = cols.sku >= 1 ? normMatchKey(values[i][cols.sku - 1]) : '';
+    const rDn = cols.dn >= 1 ? normMatchKey(values[i][cols.dn - 1]) : '';
+    if (rSku === skuKey && rDn === dnKey) count++;
+  }
+  return count;
+}
+
+function pickUniquePkRowByQty(pkSheet, indices, colPkQty, expectedQty) {
+  if (!indices || indices.length === 0 || colPkQty < 1) return [];
+  const target = toNumber(expectedQty, -1);
+  if (target <= 0) return [];
+  const firstRow = Math.min.apply(null, indices);
+  const lastRow = Math.max.apply(null, indices);
+  const qtyVals = pkSheet
+    .getRange(firstRow, colPkQty, lastRow - firstRow + 1, 1)
+    .getValues();
+  const matches = [];
+  for (let i = 0; i < indices.length; i++) {
+    const r = indices[i];
+    const q = toNumber(qtyVals[r - firstRow][0], -1);
+    if (q === target) matches.push(r);
+  }
+  return matches.length === 1 ? matches : [];
+}
+
 function findPkRowIndicesForTarget(
   pkSheet,
   colPkDn,
