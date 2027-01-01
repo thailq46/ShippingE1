@@ -445,10 +445,14 @@ export function validateAndNormalizePlanRowInput(rawInput, { existingDnSet = nul
     }
   }
 
-  // 7. NCU / CU
+  // 7. NCU / CU (chấp nhận rỗng, CU, NCU hoặc ghi chú mix thực tế từ file DC như "7/12 CU+NCU, 7/19 CU")
   const ncuCu = trimCollapseText(raw.ncuCu).toUpperCase();
-  if (ncuCu && ncuCu !== 'CU' && ncuCu !== 'NCU') {
-    errors.ncuCu = 'NCU/CU chỉ chấp nhận: CU, NCU hoặc để trống.';
+  if (ncuCu) {
+    if (isFormulaInjection(ncuCu) || ncuCu.length > 40) {
+      errors.ncuCu = 'NCU/CU không hợp lệ (tối đa 40 ký tự).';
+    } else if (!/\b(CU|NCU)\b/.test(ncuCu)) {
+      errors.ncuCu = 'NCU/CU chỉ chấp nhận: CU, NCU (hoặc ghi chú mix CU/NCU) hoặc để trống.';
+    }
   }
 
   // 8. REMARK
@@ -1506,34 +1510,49 @@ export function normalizeColumnMapping(input) {
  * Đọc file Shipment do DC gửi (.xlsm/.xlsx/.xls) theo mapping linh hoạt:
  * mặc định theo DEFAULT_COLUMN_MAPPING, có thể tùy biến & lưu trên Google Sheets (_AppConfig).
  */
+/**
+ * Thu gọn vùng !ref của worksheet về đúng biên dữ liệu thực tế (tránh các file DC bị
+ * định dạng tràn sang cột XEW = 16,377 cột rỗng khiến sheet_to_json cấp phát hàng chục triệu ô).
+ */
+function trimWorksheetRef(ws) {
+  if (!ws || typeof ws !== 'object') return ws;
+  let minR = Infinity;
+  let minC = Infinity;
+  let maxR = -1;
+  let maxC = -1;
+  const keys = Object.keys(ws);
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    if (k.charCodeAt(0) === 33) continue; // skip '!' meta keys
+    const cell = ws[k];
+    if (!cell || cell.v === undefined || cell.v === null || cell.v === '') continue;
+    const pos = XLSX.utils.decode_cell(k);
+    if (pos.r < minR) minR = pos.r;
+    if (pos.c < minC) minC = pos.c;
+    if (pos.r > maxR) maxR = pos.r;
+    if (pos.c > maxC) maxC = pos.c;
+  }
+  if (maxR >= 0 && maxC >= 0) {
+    ws['!ref'] = XLSX.utils.encode_range({
+      s: { r: minR, c: minC },
+      e: { r: maxR, c: maxC },
+    });
+  }
+  return ws;
+}
+
 export function parseDcShipmentFile(arrayBuffer, fileName = '', columnMapping = null) {
   const mapping = normalizeColumnMapping(columnMapping);
-  // Bỏ qua formula/style/HTML/format/VBA vì chỉ đọc giá trị thô -> nhanh hơn & nhẹ RAM hơn rất nhiều cho file .xlsm lớn
-  const wb = XLSX.read(arrayBuffer, {
-    type: 'array',
-    cellDates: false,
-    cellFormula: false,
-    cellHTML: false,
-    cellStyles: false,
-    cellText: false,
-    cellNF: false,
-    bookVBA: false,
-  });
-  const sheetNames = wb.SheetNames || [];
-  const preferredSheet =
-    findSheetByNames(sheetNames, ['shippingplan', 'shipmentplan', 'shipment']) ||
-    sheetNames[0];
-
-  if (!preferredSheet) {
+  // Bước 1: Chỉ đọc danh sách tên sheet (nhanh hơn ~18 lần với file .xlsm nhiều sheet!)
+  const metaWb = XLSX.read(arrayBuffer, { type: 'array', bookSheets: true });
+  const sheetNames = metaWb.SheetNames || [];
+  if (sheetNames.length === 0) {
     throw new Error('File Excel không có sheet dữ liệu nào.');
   }
 
-  const ws = wb.Sheets[preferredSheet];
-  const grid = XLSX.utils.sheet_to_json(ws, {
-    header: 1,
-    raw: true,
-    defval: '',
-  });
+  const preferredSheet =
+    findSheetByNames(sheetNames, ['shippingplan', 'shipmentplan', 'shipment']) ||
+    sheetNames[0];
 
   const cleanNorm = (val) =>
     String(val ?? '')
@@ -1550,50 +1569,101 @@ export function parseDcShipmentFile(arrayBuffer, fileName = '', columnMapping = 
       if (idx !== -1) return idx;
     }
     for (const a of aliases) {
-      if (a.length < 3) continue;
+      // Chỉ cho phép khớp chuỗi con với alias đủ dài (>= 5 ký tự) để tránh 'qty'/'sku'/'date'
+      // khớp nhầm sang các cột phụ như 'GPS qty', 'SKU Type', 'PO date', 'MY_CUSTOM_QTY_COL'
+      if (a.length < 5) continue;
       const idx = norms.findIndex((h) => h && h.includes(a));
       if (idx !== -1) return idx;
     }
     return -1;
   };
 
-  let headerIdx = -1;
-  let cols = null;
-  let bestScore = 0;
+  const detectHeadersOnSheet = (sheetName) => {
+    // Bỏ qua formula/style/HTML/format/VBA và chỉ đọc đúng 1 sheet -> cực nhanh & nhẹ RAM
+    const wbOne = XLSX.read(arrayBuffer, {
+      type: 'array',
+      sheets: [sheetName],
+      cellDates: false,
+      cellFormula: false,
+      cellHTML: false,
+      cellStyles: false,
+      cellText: false,
+      cellNF: false,
+      bookVBA: false,
+    });
+    const wsOne = trimWorksheetRef(wbOne.Sheets[sheetName]);
+    if (!wsOne) return null;
+    const g = XLSX.utils.sheet_to_json(wsOne, {
+      header: 1,
+      raw: true,
+      defval: '',
+    });
 
-  for (let i = 0; i < Math.min(grid.length, 25); i++) {
-    const norms = (grid[i] || []).map(cleanNorm);
-    const candidate = {
-      shipDate: findByAliases(norms, mapping.dcSource.shipDate),
-      sku: findByAliases(norms, mapping.dcSource.sku),
-      qty: findByAliases(norms, mapping.dcSource.qty),
-      dn: findByAliases(norms, mapping.dcSource.dn),
-      remark: findByAliases(norms, mapping.dcSource.remark),
-      country: findByAliases(norms, mapping.dcSource.country),
-      forwarder: findByAliases(norms, mapping.dcSource.forwarder),
-      ncuCu: findByAliases(norms, mapping.dcSource.ncuCu),
-    };
+    let hIdx = -1;
+    let foundCols = null;
+    let bestScore = 0;
 
-    const score =
-      (candidate.sku !== -1 ? 4 : 0) +
-      (candidate.qty !== -1 ? 4 : 0) +
-      (candidate.shipDate !== -1 ? 3 : 0) +
-      (candidate.dn !== -1 ? 2 : 0) +
-      (candidate.remark !== -1 ? 2 : 0) +
-      (candidate.country !== -1 ? 1 : 0) +
-      (candidate.forwarder !== -1 ? 1 : 0) +
-      (candidate.ncuCu !== -1 ? 1 : 0);
+    for (let i = 0; i < Math.min(g.length, 25); i++) {
+      const norms = (g[i] || []).map(cleanNorm);
+      const candidate = {
+        shipDate: findByAliases(norms, mapping.dcSource.shipDate),
+        sku: findByAliases(norms, mapping.dcSource.sku),
+        qty: findByAliases(norms, mapping.dcSource.qty),
+        dn: findByAliases(norms, mapping.dcSource.dn),
+        remark: findByAliases(norms, mapping.dcSource.remark),
+        country: findByAliases(norms, mapping.dcSource.country),
+        forwarder: findByAliases(norms, mapping.dcSource.forwarder),
+        ncuCu: findByAliases(norms, mapping.dcSource.ncuCu),
+      };
 
-    if (score > bestScore && score >= 6) {
-      bestScore = score;
-      headerIdx = i;
-      cols = candidate;
+      const score =
+        (candidate.sku !== -1 ? 4 : 0) +
+        (candidate.qty !== -1 ? 4 : 0) +
+        (candidate.shipDate !== -1 ? 3 : 0) +
+        (candidate.dn !== -1 ? 2 : 0) +
+        (candidate.remark !== -1 ? 2 : 0) +
+        (candidate.country !== -1 ? 1 : 0) +
+        (candidate.forwarder !== -1 ? 1 : 0) +
+        (candidate.ncuCu !== -1 ? 1 : 0);
+
+      if (score > bestScore && score >= 6) {
+        bestScore = score;
+        hIdx = i;
+        foundCols = candidate;
+      }
+    }
+
+    if (hIdx === -1 || !foundCols) return null;
+    return { sheetName, grid: g, headerIdx: hIdx, cols: foundCols };
+  };
+
+  // Thử sheet ưu tiên trước; nếu người dùng đổi tên sheet trong file nhiều tab thì tự quét các sheet còn lại
+  let detected = detectHeadersOnSheet(preferredSheet);
+  if (!detected && sheetNames.length > 1) {
+    for (const candidateName of sheetNames) {
+      if (candidateName === preferredSheet) continue;
+      const alt = detectHeadersOnSheet(candidateName);
+      if (alt) {
+        detected = alt;
+        break;
+      }
     }
   }
 
-  if (headerIdx === -1 || !cols) {
+  if (!detected) {
     throw new Error(
       `Không nhận diện được dòng tiêu đề cột DC Shipment (đang tìm: ${getPrimaryAliasLabel(mapping.dcSource.sku)}, ${getPrimaryAliasLabel(mapping.dcSource.qty)}, ${getPrimaryAliasLabel(mapping.dcSource.shipDate)}) trong sheet "${preferredSheet}". Hãy bấm "Tùy chỉnh cột" để cập nhật mapping.`,
+    );
+  }
+
+  const { sheetName: usedSheetName, grid, headerIdx, cols } = detected;
+  const missingReq = MAPPING_FIELDS.filter((f) => f.required && cols[f.key] === -1);
+  if (missingReq.length > 0) {
+    const missingDesc = missingReq
+      .map((f) => `${f.label} (đang tìm: ${getPrimaryAliasLabel(mapping.dcSource[f.key])})`)
+      .join(', ');
+    throw new Error(
+      `Thiếu cột bắt buộc trong sheet "${usedSheetName}": ${missingDesc}. Hãy bấm "Tùy chỉnh cột" để cập nhật tên cột khớp với file DC.`,
     );
   }
 
@@ -1697,7 +1767,7 @@ export function parseDcShipmentFile(arrayBuffer, fileName = '', columnMapping = 
 
   return {
     fileName,
-    sheetName: preferredSheet,
+    sheetName: usedSheetName,
     headerRow: headerIdx + 1,
     rows,
     dateSummaries,

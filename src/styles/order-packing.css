@@ -1231,9 +1231,16 @@
 .op-dc-modal-box {
   max-width: 980px !important;
   width: min(96vw, 980px);
+  max-height: 92vh;
+}
+
+/* Ngăn Flexbox trong modal-body ép bẹp chiều cao dropzone/banner/section khi zoom to hoặc màn hình thấp */
+.op-dc-modal-box .modal-body > * {
+  flex-shrink: 0;
 }
 
 .op-dc-mapping-note {
+  flex-shrink: 0;
   padding: 8px 12px;
   border-radius: var(--radius-sm);
   background: #fef9c3;
@@ -1241,7 +1248,7 @@
   border: 1px solid #facc15;
   font-size: 11.5px;
   line-height: 1.55;
-  margin-bottom: 12px;
+  margin-bottom: 0;
 }
 
 .dark .op-dc-mapping-note {
@@ -1421,9 +1428,23 @@
 
 .op-dc-dropzone {
   position: relative;
+  flex-shrink: 0;
   overflow: hidden;
   padding: 14px 16px;
+  min-height: 68px;
+  align-items: stretch;
   transition: border-color 180ms ease, background-color 180ms ease, box-shadow 180ms ease;
+}
+
+.op-dc-dropzone .op-dropzone-icon,
+.op-dc-dropzone .btn {
+  flex-shrink: 0;
+}
+
+.op-dc-dropzone .op-dropzone-desc {
+  max-width: none;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 
 .op-dc-dropzone.is-parsing {
@@ -1481,14 +1502,54 @@
   width: 100%;
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 12px;
 }
 
 .op-dc-section {
-  margin-top: 14px;
+  margin-top: 2px;
+  flex-shrink: 0;
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+@media (max-width: 640px) {
+  .op-dc-dropzone {
+    padding: 12px;
+  }
+  .op-dc-drop-desc-ellipsis {
+    white-space: normal;
+  }
+  .op-dc-drop-row .btn {
+    width: 100%;
+    justify-content: center;
+  }
+  .op-dc-map-footer {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .op-dc-map-footer > div {
+    display: flex;
+    width: 100%;
+  }
+  .op-dc-map-footer > div .btn {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+}
+
+@media (max-height: 620px) {
+  .op-dc-dropzone {
+    padding: 10px 14px;
+    min-height: 60px;
+  }
+  .op-dc-mapping-note {
+    padding: 7px 10px;
+  }
+  .op-dc-preview-table {
+    max-height: min(200px, 32vh);
+  }
 }
 
 .op-dc-section-head {

@@ -26,8 +26,9 @@ const cssSrc = fs.readFileSync(
 test('parseDcShipmentFile uses lightweight SheetJS options (skips formulas, styles, HTML, VBA)', () => {
   const fnStart = orderPackingSrc.indexOf('export function parseDcShipmentFile');
   assert.ok(fnStart !== -1);
-  const fnSlice = orderPackingSrc.slice(fnStart, fnStart + 800);
+  const fnSlice = orderPackingSrc.slice(fnStart, fnStart + 2500);
   for (const opt of [
+    'bookSheets: true',
     'cellDates: false',
     'cellFormula: false',
     'cellHTML: false',
@@ -87,10 +88,14 @@ test('DcShipmentImportModal parses in Web Worker, preserves raw buffer, cleans u
 
 test('order-packing.css defines smooth indeterminate progress bar and reduced-motion rule', () => {
   for (const token of [
+    '.op-dc-modal-box .modal-body > *',
+    'flex-shrink: 0;',
     '.op-dc-dropzone.is-parsing',
     '.op-dc-progress-track',
     '.op-dc-progress-bar',
     '@keyframes opDcIndeterminate',
+    '@media (max-width: 640px)',
+    '@media (max-height: 620px)',
     '@media (prefers-reduced-motion: reduce)',
   ]) {
     assert.ok(cssSrc.includes(token), `Missing "${token}" in order-packing.css`);
