@@ -145,7 +145,7 @@ test('DcShipmentImportModal allows ANY user (no Admin check) to open and edit co
 test('useOrderPackingStore saveColumnMapping does not enforce requireAdmin or throw FORBIDDEN_ADMIN_ONLY', () => {
   const fnStart = storeSrc.indexOf('const saveColumnMapping = useCallback(');
   assert.ok(fnStart !== -1, 'saveColumnMapping not found');
-  const fnSlice = storeSrc.slice(fnStart, storeSrc.indexOf('const testSyncConnection', fnStart));
+  const fnSlice = storeSrc.slice(fnStart, storeSrc.indexOf('const loadModels', fnStart));
   assert.doesNotMatch(fnSlice, /requireAdmin/);
   assert.doesNotMatch(fnSlice, /FORBIDDEN_ADMIN_ONLY/);
   assert.match(fnSlice, /saveOrderPackingColumnMapping\(/);

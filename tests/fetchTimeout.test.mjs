@@ -186,7 +186,7 @@ test('All 3 sync services import fetchWithTimeout, pass REQUEST_TIMEOUT_MS, and 
     assert.match(content, /from\s+['"]\.\.\/utils\/fetchWithTimeout['"]/, rel);
     const timeoutCalls = content.match(/fetchWithTimeout\s*\(/g) || [];
     assert.equal(timeoutCalls.length, 2, `${rel} should wrap both GET and POST`);
-    const rethrows = content.match(/if\s*\(isTimeoutError\(err\)\)\s*throw err;/g) || [];
+    const rethrows = content.match(/if\s*\(isTimeoutError\(err\)[^)]*\)\s*throw err;/g) || [];
     assert.equal(rethrows.length, 2, `${rel} should rethrow timeout errors in GET and POST`);
     const msRefs = content.match(/timeoutMs:\s*REQUEST_TIMEOUT_MS/g) || [];
     assert.equal(msRefs.length, 2, `${rel} should pass REQUEST_TIMEOUT_MS in GET and POST`);

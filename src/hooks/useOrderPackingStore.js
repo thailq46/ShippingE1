@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { STORAGE_KEYS } from '../constants/storageKeys';
 import {
   buildA1Map,
@@ -18,12 +18,21 @@ import {
 import {
   appendOrderPackingToSheet,
   deleteA1RowOnSheet,
+  fetchOrderPackingModels,
   fetchOrderPackingSheet,
+  inspectOrderPackingSpreadsheet,
   pingOrderPackingSheet,
   saveOrderPackingColumnMapping,
+  setOrderPackingModelStatus,
   updateOrderPackingRowOnSheet,
   upsertA1RowOnSheet,
+  upsertOrderPackingModel,
 } from '../services/orderPackingSync';
+import {
+  DEFAULT_LEGACY_MODEL,
+  normalizeModelRecord,
+} from '../utils/modelRegistryHelpers';
+import { createSyncController } from '../utils/syncRaceGuard';
 
 const ENV_PACKING_SYNC_CONFIG = {
   webAppUrl: String(import.meta.env.VITE_ORDER_PACKING_WEB_APP_URL || '').trim(),
@@ -102,6 +111,51 @@ export function useOrderPackingStore(showToast, auth) {
 
   const [syncConfig, setSyncConfig] = useState(() => loadInitialSyncConfig());
   const isLiveDb = Boolean(String(syncConfig.webAppUrl || '').trim());
+
+  // Multi-Project / Multi-Model registry (_Models tab)
+  const [models, setModels] = useState([DEFAULT_LEGACY_MODEL]);
+  const [activeModelKey, setActiveModelKey] = useState(() => {
+    try {
+      return (
+        window.localStorage.getItem(STORAGE_KEYS.ORDER_PACKING_ACTIVE_MODEL) ||
+        DEFAULT_LEGACY_MODEL.modelKey
+      );
+    } catch {
+      return DEFAULT_LEGACY_MODEL.modelKey;
+    }
+  });
+  const [isLoadingModels, setIsLoadingModels] = useState(false);
+  const [isSavingModel, setIsSavingModel] = useState(false);
+  const syncControllerRef = useRef(null);
+  if (!syncControllerRef.current) {
+    syncControllerRef.current = createSyncController();
+  }
+
+  useEffect(() => {
+    const ctrl = syncControllerRef.current;
+    return () => {
+      ctrl.cancelActive();
+    };
+  }, []);
+
+  const activeModel = useMemo(() => {
+    const exact = models.find((m) => m.modelKey === activeModelKey);
+    if (exact) return exact;
+    const firstActive = models.find((m) => m.status !== 'archived');
+    return firstActive || models[0] || DEFAULT_LEGACY_MODEL;
+  }, [models, activeModelKey]);
+
+  const effectiveSyncConfig = useMemo(
+    () => ({
+      ...syncConfig,
+      modelKey: activeModel?.modelKey || '',
+      spreadsheetId: activeModel?.spreadsheetId || '',
+      a1SheetName: activeModel?.a1SheetName || syncConfig.a1SheetName || 'A1',
+      planSheetName:
+        activeModel?.planSheetName || syncConfig.planSheetName || 'Plan ship',
+    }),
+    [syncConfig, activeModel],
+  );
 
   const [a1Rows, setA1Rows] = useState(() => {
     const cfg = loadInitialSyncConfig();
@@ -408,7 +462,7 @@ export function useOrderPackingStore(showToast, auth) {
         setIsSavingMapping(true);
         try {
           const data = await saveOrderPackingColumnMapping(
-            syncConfig,
+            effectiveSyncConfig,
             normalized,
             authToken,
           );
@@ -453,12 +507,116 @@ export function useOrderPackingStore(showToast, auth) {
       showToast?.('Đã lưu cấu hình cột trên máy này (chế độ Offline).');
       return normalized;
     },
-    [isLiveDb, syncConfig, showToast, authToken, handleAuthError],
+    [isLiveDb, effectiveSyncConfig, showToast, authToken, handleAuthError],
+  );
+
+  const loadModels = useCallback(
+    async ({ silent = true } = {}) => {
+      if (!isLiveDb) return [DEFAULT_LEGACY_MODEL];
+      setIsLoadingModels(true);
+      try {
+        const data = await fetchOrderPackingModels(syncConfig);
+        const normalized = Array.isArray(data?.models) && data.models.length > 0
+          ? data.models.map(normalizeModelRecord)
+          : [DEFAULT_LEGACY_MODEL];
+        setModels(normalized);
+        setActiveModelKey((prevKey) => {
+          if (normalized.some((m) => m.modelKey === prevKey)) return prevKey;
+          const fallback =
+            normalized.find((m) => m.status !== 'archived') || normalized[0];
+          try {
+            window.localStorage.setItem(
+              STORAGE_KEYS.ORDER_PACKING_ACTIVE_MODEL,
+              fallback.modelKey,
+            );
+          } catch {
+            // ignore
+          }
+          return fallback.modelKey;
+        });
+        return normalized;
+      } catch (err) {
+        if (!String(err?.code || '').includes('UNKNOWN_GET_ACTION') && !silent) {
+          showToast?.(`Không tải được danh sách Model: ${err?.message || err}`);
+        }
+        return [DEFAULT_LEGACY_MODEL];
+      } finally {
+        setIsLoadingModels(false);
+      }
+    },
+    [isLiveDb, syncConfig, showToast],
+  );
+
+  const inspectModelSpreadsheet = useCallback(
+    async (spreadsheetId) => inspectOrderPackingSpreadsheet(syncConfig, spreadsheetId),
+    [syncConfig],
+  );
+
+  const saveModel = useCallback(
+    async (payload) => {
+      if (!requireAdmin()) return { ok: false };
+      setIsSavingModel(true);
+      try {
+        const res = await upsertOrderPackingModel(syncConfig, payload, authToken);
+        const nextList = Array.isArray(res?.models)
+          ? res.models.map(normalizeModelRecord)
+          : null;
+        if (nextList) setModels(nextList);
+        const savedModel = res?.model ? normalizeModelRecord(res.model) : null;
+        showToast?.(
+          payload.mode === 'update'
+            ? `Đã cập nhật Model "${savedModel?.project} · ${savedModel?.modelName}".`
+            : `Đã thêm Model "${savedModel?.project} · ${savedModel?.modelName}".`,
+        );
+        return { ok: true, model: savedModel, models: nextList };
+      } catch (err) {
+        if (!handleAuthError?.(err)) {
+          showToast?.(`Lỗi lưu Model: ${err?.message || err}`);
+        }
+        return { ok: false, error: err?.message || String(err) };
+      } finally {
+        setIsSavingModel(false);
+      }
+    },
+    [requireAdmin, syncConfig, authToken, handleAuthError, showToast],
+  );
+
+  const toggleModelStatus = useCallback(
+    async (modelKey, nextStatus) => {
+      if (!requireAdmin()) return false;
+      setIsSavingModel(true);
+      try {
+        const res = await setOrderPackingModelStatus(
+          syncConfig,
+          modelKey,
+          nextStatus,
+          authToken,
+        );
+        const nextList = Array.isArray(res?.models)
+          ? res.models.map(normalizeModelRecord)
+          : null;
+        if (nextList) setModels(nextList);
+        showToast?.(
+          nextStatus === 'archived'
+            ? 'Đã lưu trữ (ẩn) Model khỏi danh sách chọn.'
+            : 'Đã khôi phục Model về trạng thái hoạt động.',
+        );
+        return true;
+      } catch (err) {
+        if (!handleAuthError?.(err)) {
+          showToast?.(`Lỗi cập nhật trạng thái Model: ${err?.message || err}`);
+        }
+        return false;
+      } finally {
+        setIsSavingModel(false);
+      }
+    },
+    [requireAdmin, syncConfig, authToken, handleAuthError, showToast],
   );
 
   const testSyncConnection = useCallback(
     async (overrideConfig) => {
-      const cfg = { ...syncConfig, ...(overrideConfig || {}) };
+      const cfg = { ...effectiveSyncConfig, ...(overrideConfig || {}) };
       const data = await pingOrderPackingSheet(cfg);
       applyRemoteColumnMapping(data);
       setSyncConfig((prev) => ({
@@ -469,7 +627,7 @@ export function useOrderPackingStore(showToast, auth) {
       }));
       return data;
     },
-    [syncConfig, applyRemoteColumnMapping],
+    [effectiveSyncConfig, applyRemoteColumnMapping],
   );
 
   const syncFromGoogleSheets = useCallback(
@@ -481,7 +639,7 @@ export function useOrderPackingStore(showToast, auth) {
       keepCheckOverrides = true,
       silent = false,
     } = {}) => {
-      const cfg = { ...syncConfig, ...(overrideConfig || {}) };
+      const cfg = { ...effectiveSyncConfig, ...(overrideConfig || {}) };
       if (!String(cfg.webAppUrl || '').trim()) {
         if (!silent) showToast?.('Chưa cấu hình Web App URL của Google Sheets.');
         return null;
@@ -491,11 +649,21 @@ export function useOrderPackingStore(showToast, auth) {
         return null;
       }
 
+      const token = syncControllerRef.current.start(cfg.modelKey || '');
       setIsSyncing(true);
       setSyncStatus('syncing');
       setSyncError('');
       try {
-        const data = await fetchOrderPackingSheet(cfg, { wantA1, wantPlan });
+        const data = await fetchOrderPackingSheet(cfg, {
+          wantA1,
+          wantPlan,
+          signal: token.signal,
+        });
+
+        // Bỏ qua response cũ về trễ nếu người dùng đã chuyển sang Model khác hoặc có request mới hơn!
+        if (!syncControllerRef.current.isLatest(token.seq, token.modelKey)) {
+          return null;
+        }
 
         let loadedA1Count = 0;
         let loadedPlanCount = 0;
@@ -573,8 +741,7 @@ export function useOrderPackingStore(showToast, auth) {
         const syncedAt = new Date().toISOString();
         setSyncConfig((prev) => ({
           ...prev,
-          ...cfg,
-          spreadsheetName: data.spreadsheetName || prev.spreadsheetName,
+          spreadsheetName: data.spreadsheetName || '',
           lastSyncedAt: syncedAt,
           disconnected: false,
         }));
@@ -605,6 +772,13 @@ export function useOrderPackingStore(showToast, auth) {
           syncedAt,
         };
       } catch (err) {
+        // Nếu request cũ bị abort hoặc đã lỗi thời khi chuyển Model -> bỏ qua im lặng (không báo lỗi giả!)
+        if (
+          err?.name === 'AbortError' ||
+          !syncControllerRef.current.isLatest(token.seq, token.modelKey)
+        ) {
+          return null;
+        }
         const msg = err?.message || String(err);
         console.error('OrderPacking Google Sheets sync error:', err);
         setSyncStatus('error');
@@ -616,18 +790,95 @@ export function useOrderPackingStore(showToast, auth) {
         }
         throw err;
       } finally {
-        setIsSyncing(false);
+        // Chỉ tắt loading spinner nếu đây vẫn là request mới nhất!
+        if (syncControllerRef.current.finish(token.seq)) {
+          setIsSyncing(false);
+        }
       }
     },
-    [syncConfig, showToast, applyRemoteColumnMapping],
+    [effectiveSyncConfig, showToast, applyRemoteColumnMapping],
   );
 
-  // Tự động fetch dữ liệu trực tiếp từ Google Sheets khi mở app (Live DB)
+  const switchModel = useCallback(
+    async (nextKey, explicitModel = null) => {
+      const target = explicitModel || models.find((m) => m.modelKey === nextKey);
+      if (!target) return false;
+      const isSameModel = target.modelKey === activeModelKey;
+
+      // 1. Hủy ngay request cũ đang bay & vô hiệu hóa mọi response cũ về trễ (zero flash!)
+      syncControllerRef.current.cancelActive(target.modelKey);
+
+      // 2. Xóa sạch dữ liệu cũ + tên file cũ ngay lập tức
+      setA1Rows([]);
+      setStateMeta((prev) => ({
+        ...prev,
+        projectName: `${target.project} - ${target.modelName}`,
+        planRows: [],
+        pkOverrides: {},
+      }));
+      setColumnMapping(DEFAULT_COLUMN_MAPPING);
+      setColumnMappingMeta({ source: 'default', updatedAt: '', sheetName: '_AppConfig' });
+      setSyncConfig((prev) => ({
+        ...prev,
+        spreadsheetName: '',
+        lastSyncedAt: '',
+      }));
+      if (isLiveDb) {
+        setIsSyncing(true);
+        setSyncStatus('syncing');
+        setSyncError('');
+      }
+
+      setActiveModelKey(target.modelKey);
+      try {
+        window.localStorage.setItem(
+          STORAGE_KEYS.ORDER_PACKING_ACTIVE_MODEL,
+          target.modelKey,
+        );
+      } catch {
+        // ignore
+      }
+
+      // 3. Nếu chuyển sang model khác, để DUY NHẤT 1 useEffect bên dưới gọi fetch (tránh double-fetch!).
+      //    Nếu người dùng chọn lại đúng model hiện tại thì chủ động tải lại 1 lần.
+      if (isSameModel && isLiveDb) {
+        await syncFromGoogleSheets({
+          overrideConfig: {
+            ...syncConfig,
+            modelKey: target.modelKey,
+            spreadsheetId: target.spreadsheetId || '',
+            a1SheetName: target.a1SheetName || 'A1',
+            planSheetName: target.planSheetName || 'Plan ship',
+          },
+          wantA1: true,
+          wantPlan: true,
+          planMode: 'replace',
+          silent: false,
+        });
+      }
+      return true;
+    },
+    [models, activeModelKey, isLiveDb, syncConfig, syncFromGoogleSheets],
+  );
+
+  useEffect(() => {
+    if (!isLiveDb) return;
+    loadModels({ silent: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [syncConfig.webAppUrl, syncConfig.apiKey]);
+
+  // Tự động fetch dữ liệu trực tiếp từ Google Sheets khi mở app hoặc đổi Model (Live DB)
   useEffect(() => {
     if (!isLiveDb) return;
     syncFromGoogleSheets({ silent: true, wantA1: true, wantPlan: true, planMode: 'replace' });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [syncConfig.webAppUrl, syncConfig.apiKey, syncConfig.a1SheetName, syncConfig.planSheetName]);
+  }, [
+    effectiveSyncConfig.webAppUrl,
+    effectiveSyncConfig.apiKey,
+    effectiveSyncConfig.spreadsheetId,
+    effectiveSyncConfig.a1SheetName,
+    effectiveSyncConfig.planSheetName,
+  ]);
 
   // ---------------- Append DC Shipment -> Plan ship + Check sheet PK ----------------
   const appendFromDcShipment = useCallback(
@@ -662,7 +913,7 @@ export function useOrderPackingStore(showToast, auth) {
       if (writeToGoogleSheets && isLiveDb) {
         setIsAppending(true);
         try {
-          const res = await appendOrderPackingToSheet(syncConfig, {
+          const res = await appendOrderPackingToSheet(effectiveSyncConfig, {
             planRows: newPlanWithIds,
             pkRows: newPkRows.map((p) => ({
               sku: p.sku,
@@ -771,7 +1022,7 @@ export function useOrderPackingStore(showToast, auth) {
         if (isLiveDb) {
           setIsAppending(true);
           try {
-            const res = await updateOrderPackingRowOnSheet(syncConfig, {
+            const res = await updateOrderPackingRowOnSheet(effectiveSyncConfig, {
               originalMatch: {
                 sku: prevRow.sku,
                 dn: prevRow.dn,
@@ -915,7 +1166,7 @@ export function useOrderPackingStore(showToast, auth) {
       if (isLiveDb) {
         setIsSavingA1(true);
         try {
-          const res = await upsertA1RowOnSheet(syncConfig, {
+          const res = await upsertA1RowOnSheet(effectiveSyncConfig, {
             mode: isEdit ? 'update' : 'create',
             originalMatch: prevRow
               ? {
@@ -1014,7 +1265,7 @@ export function useOrderPackingStore(showToast, auth) {
       if (isLiveDb) {
         setIsSavingA1(true);
         try {
-          const res = await deleteA1RowOnSheet(syncConfig, {
+          const res = await deleteA1RowOnSheet(effectiveSyncConfig, {
             targetMatch: {
               sku: row.sku,
               rowNumber: row.sheetRowNumber || 0,
@@ -1099,11 +1350,21 @@ export function useOrderPackingStore(showToast, auth) {
     isAppending,
     isSavingA1,
     isSavingMapping,
+    isLoadingModels,
+    isSavingModel,
     isLiveDb,
     canEdit,
     syncStatus,
     syncError,
-    syncConfig,
+    syncConfig: effectiveSyncConfig,
+    models,
+    activeModel,
+    activeModelKey: activeModel?.modelKey || activeModelKey,
+    loadModels,
+    switchModel,
+    inspectModelSpreadsheet,
+    saveModel,
+    toggleModelStatus,
     columnMapping,
     columnMappingMeta,
     saveColumnMapping,

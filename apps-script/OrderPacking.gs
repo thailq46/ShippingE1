@@ -29,6 +29,7 @@ const DEFAULT_A1_SHEET = 'A1';
 const DEFAULT_PLAN_SHEET = 'Plan ship';
 const DEFAULT_PK_SHEET = 'Check sheet PK';
 const CONFIG_SHEET_NAME = '_AppConfig';
+const MODELS_SHEET_NAME = '_Models';
 const MAPPING_CONFIG_KEY = 'orderPackingColumnMapping';
 
 const DEFAULT_COLUMN_MAPPING = {
@@ -139,60 +140,130 @@ function normalizeColumnMapping(input) {
   return {dcSource: dcSource, planDest: planDest, pkDest: pkDest};
 }
 
-function readColumnMappingFromSheet(ss) {
+function buildMappingConfigKey(modelKey) {
+  const mk = cleanCellText(modelKey).toUpperCase().replace(/[^A-Z0-9_]+/g, '');
+  return mk ? MAPPING_CONFIG_KEY + ':' + mk : MAPPING_CONFIG_KEY + ':default';
+}
+
+function readMappingEntryByKeys(ss, candidateKeys) {
   const sheet = ss ? ss.getSheetByName(CONFIG_SHEET_NAME) : null;
-  if (!sheet || sheet.getLastRow() < 2) {
-    return {
-      mapping: normalizeColumnMapping(DEFAULT_COLUMN_MAPPING),
-      source: 'default',
-      updatedAt: '',
-    };
-  }
+  if (!sheet || sheet.getLastRow() < 2) return null;
   const values = sheet.getRange(2, 1, sheet.getLastRow() - 1, 3).getValues();
-  for (let i = 0; i < values.length; i++) {
-    if (String(values[i][0] || '').trim() === MAPPING_CONFIG_KEY) {
-      const rawJson = String(values[i][1] || '').trim();
-      const updatedAt = String(values[i][2] || '').trim();
-      if (rawJson) {
-        try {
-          const parsed = JSON.parse(rawJson);
-          return {
-            mapping: normalizeColumnMapping(parsed),
-            source: 'sheet',
-            updatedAt: updatedAt,
-          };
-        } catch (err) {
-          Logger.log('Invalid column mapping JSON in _AppConfig: ' + err);
+  for (let k = 0; k < candidateKeys.length; k++) {
+    const wanted = candidateKeys[k];
+    for (let i = 0; i < values.length; i++) {
+      if (String(values[i][0] || '').trim() === wanted) {
+        const rawJson = String(values[i][1] || '').trim();
+        const updatedAt =
+          values[i][2] instanceof Date
+            ? values[i][2].toISOString()
+            : String(values[i][2] || '').trim();
+        if (rawJson) {
+          try {
+            const parsed = JSON.parse(rawJson);
+            return {
+              mapping: normalizeColumnMapping(parsed),
+              key: wanted,
+              updatedAt: updatedAt,
+            };
+          } catch (err) {
+            Logger.log('Invalid column mapping JSON in _AppConfig: ' + err);
+          }
         }
       }
-      break;
     }
   }
+  return null;
+}
+
+/**
+ * 4 tầng ưu tiên đọc cấu hình mapping cột (tất cả tập trung tại DB chung để file từng model luôn sạch):
+ *   1. orderPackingColumnMapping:<MODEL_KEY> trong DB chung (_AppConfig của Code.gs)
+ *   2. orderPackingColumnMapping:default (hoặc key cũ orderPackingColumnMapping) trong DB chung
+ *   3. orderPackingColumnMapping trong chính file model (tương thích ngược với CGY4 cũ)
+ *   4. DEFAULT_COLUMN_MAPPING trong code
+ */
+function readColumnMappingFromSheet(targetSs, modelKey, registrySs) {
+  const mk = cleanCellText(modelKey).toUpperCase().replace(/[^A-Z0-9_]+/g, '');
+  const regSs = registrySs || null;
+
+  if (regSs) {
+    const regKeys = [];
+    if (mk) regKeys.push(MAPPING_CONFIG_KEY + ':' + mk);
+    const exactMatch = mk ? readMappingEntryByKeys(regSs, regKeys) : null;
+    if (exactMatch) {
+      return {
+        mapping: exactMatch.mapping,
+        source: 'sheet',
+        scope: 'model',
+        configKey: exactMatch.key,
+        updatedAt: exactMatch.updatedAt,
+      };
+    }
+    const defaultMatch = readMappingEntryByKeys(regSs, [
+      MAPPING_CONFIG_KEY + ':default',
+      MAPPING_CONFIG_KEY,
+    ]);
+    if (defaultMatch) {
+      return {
+        mapping: defaultMatch.mapping,
+        source: 'sheet',
+        scope: 'default',
+        configKey: defaultMatch.key,
+        updatedAt: defaultMatch.updatedAt,
+      };
+    }
+  }
+
+  // Fallback tương thích ngược nếu cấu hình cũ vẫn nằm trong file model (VD: P26 CGY4 Order Packing)
+  const localKeys = mk
+    ? [MAPPING_CONFIG_KEY + ':' + mk, MAPPING_CONFIG_KEY]
+    : [MAPPING_CONFIG_KEY];
+  const localMatch = readMappingEntryByKeys(targetSs, localKeys);
+  if (localMatch) {
+    const isSeparateRegistry =
+      regSs && targetSs && regSs.getId && targetSs.getId && regSs.getId() !== targetSs.getId();
+    return {
+      mapping: localMatch.mapping,
+      source: isSeparateRegistry ? 'legacy_model_sheet' : 'sheet',
+      scope: isSeparateRegistry ? 'legacy' : 'model',
+      configKey: localMatch.key,
+      updatedAt: localMatch.updatedAt,
+    };
+  }
+
   return {
     mapping: normalizeColumnMapping(DEFAULT_COLUMN_MAPPING),
     source: 'default',
+    scope: 'code',
+    configKey: '',
     updatedAt: '',
   };
 }
 
-function saveColumnMappingToSheet(ss, inputMapping) {
+function saveColumnMappingToSheet(targetSs, inputMapping, modelKey, registrySs) {
+  const destSs = registrySs || targetSs;
   const mapping = normalizeColumnMapping(inputMapping);
   const nowIso = new Date().toISOString();
   const jsonStr = JSON.stringify(mapping);
-  const note = 'Cấu hình mapping cột DC <-> Plan ship <-> Check sheet PK';
+  const mk = cleanCellText(modelKey).toUpperCase().replace(/[^A-Z0-9_]+/g, '');
+  const configKey = registrySs ? buildMappingConfigKey(mk) : MAPPING_CONFIG_KEY;
+  const note = mk
+    ? 'Mapping cột DC <-> Plan ship <-> PK riêng cho model ' + mk
+    : 'Mapping cột mặc định dùng chung cho mọi model Order Packing';
 
-  let sheet = ss.getSheetByName(CONFIG_SHEET_NAME);
+  let sheet = destSs.getSheetByName(CONFIG_SHEET_NAME);
   if (!sheet) {
-    sheet = ss.insertSheet(CONFIG_SHEET_NAME);
+    sheet = destSs.insertSheet(CONFIG_SHEET_NAME);
     sheet
       .getRange(1, 1, 1, 4)
       .setValues([['key', 'value', 'updatedAt', 'note']]);
     sheet.getRange(1, 1, 1, 4).setFontWeight('bold');
     sheet.setFrozenRows(1);
-    sheet.setColumnWidth(1, 220);
+    sheet.setColumnWidth(1, 260);
     sheet.setColumnWidth(2, 520);
     sheet.setColumnWidth(3, 180);
-    sheet.setColumnWidth(4, 300);
+    sheet.setColumnWidth(4, 340);
   }
 
   const lastRow = sheet.getLastRow();
@@ -200,7 +271,7 @@ function saveColumnMappingToSheet(ss, inputMapping) {
   if (lastRow >= 2) {
     const keys = sheet.getRange(2, 1, lastRow - 1, 1).getValues();
     for (let i = 0; i < keys.length; i++) {
-      if (String(keys[i][0] || '').trim() === MAPPING_CONFIG_KEY) {
+      if (String(keys[i][0] || '').trim() === configKey) {
         targetRow = i + 2;
         break;
       }
@@ -212,11 +283,13 @@ function saveColumnMappingToSheet(ss, inputMapping) {
   }
   sheet
     .getRange(targetRow, 1, 1, 4)
-    .setValues([[MAPPING_CONFIG_KEY, jsonStr, nowIso, note]]);
+    .setValues([[configKey, jsonStr, nowIso, note]]);
 
   return {
     mapping: mapping,
     source: 'sheet',
+    scope: mk ? 'model' : 'default',
+    configKey: configKey,
     updatedAt: nowIso,
   };
 }
@@ -355,6 +428,7 @@ function getScriptConfig() {
   return {
     apiKey: (props.getProperty('API_KEY') || '').trim(),
     spreadsheetId: (props.getProperty('SPREADSHEET_ID') || '').trim(),
+    registrySpreadsheetId: (props.getProperty('REGISTRY_SPREADSHEET_ID') || '').trim(),
     jwtSecret: (props.getProperty('JWT_SECRET') || '').trim(),
   };
 }
@@ -424,12 +498,343 @@ function isAuthorized(providedKey) {
   return String(providedKey || '').trim() === apiKey;
 }
 
-function openTargetSpreadsheet() {
-  const {spreadsheetId} = getScriptConfig();
-  if (spreadsheetId) {
-    return SpreadsheetApp.openById(spreadsheetId);
+function openRegistrySpreadsheet() {
+  const cfg = getScriptConfig();
+  const regId = extractSpreadsheetIdGs(cfg.registrySpreadsheetId);
+  if (regId) {
+    return SpreadsheetApp.openById(regId);
+  }
+  if (cfg.spreadsheetId) {
+    return SpreadsheetApp.openById(cfg.spreadsheetId);
   }
   return SpreadsheetApp.getActiveSpreadsheet();
+}
+
+/**
+ * Hàm chạy 1 lần trong Apps Script Editor (sau khi đặt REGISTRY_SPREADSHEET_ID trỏ tới file DB chung của Code.gs)
+ * để chuyển toàn bộ tab _Models và cấu hình mapping _AppConfig từ file cũ (P26 CGY4 Order Packing)
+ * sang DB chung. An toàn khi chạy nhiều lần (idempotent — không tạo dòng trùng).
+ */
+function migrateLegacyRegistryToCentralDb() {
+  const cfg = getScriptConfig();
+  const regId = extractSpreadsheetIdGs(cfg.registrySpreadsheetId);
+  if (!regId) {
+    throw new Error('Hãy đặt Script Property REGISTRY_SPREADSHEET_ID (ID file Google Sheets DB chung của Code.gs) trước khi chạy.');
+  }
+  const legacySs = cfg.spreadsheetId
+    ? SpreadsheetApp.openById(cfg.spreadsheetId)
+    : SpreadsheetApp.getActiveSpreadsheet();
+  const centralSs = SpreadsheetApp.openById(regId);
+  if (!legacySs || legacySs.getId() === centralSs.getId()) {
+    return { ok: true, migratedModels: 0, migratedMapping: false, message: 'Nguồn và đích trùng nhau.' };
+  }
+
+  const legacyModels = readModelsFromRegistry(legacySs);
+  let migratedModels = 0;
+  for (let i = 0; i < legacyModels.length; i++) {
+    const m = legacyModels[i];
+    const res = upsertModelInRegistry(centralSs, {
+      mode: 'create',
+      project: m.project,
+      modelName: m.modelName,
+      spreadsheetId: m.spreadsheetId || legacySs.getId(),
+      a1SheetName: m.a1SheetName,
+      planSheetName: m.planSheetName,
+      pkSheetName: m.pkSheetName,
+      status: m.status,
+      color: m.color,
+    });
+    if (res.ok) migratedModels++;
+  }
+
+  let migratedMapping = false;
+  const legacyMapping = readMappingEntryByKeys(legacySs, [MAPPING_CONFIG_KEY]);
+  if (legacyMapping) {
+    saveColumnMappingToSheet(centralSs, legacyMapping.mapping, '', centralSs);
+    migratedMapping = true;
+  }
+
+  return {
+    ok: true,
+    migratedModels: migratedModels,
+    migratedMapping: migratedMapping,
+    centralSpreadsheetName: centralSs.getName(),
+  };
+}
+
+function extractSpreadsheetIdGs(input) {
+  const raw = String(input == null ? '' : input).replace(/[\s\u00A0]+/g, '');
+  if (!raw || /^[=+\-@]/.test(raw)) return '';
+  const m = raw.match(/\/spreadsheets\/d\/([a-zA-Z0-9_-]{15,})/);
+  if (m) return m[1];
+  if (/^[a-zA-Z0-9_-]{20,120}$/.test(raw) && !/^https?:/i.test(raw)) return raw;
+  return '';
+}
+
+function openTargetSpreadsheet(overrideSpreadsheetId) {
+  const customId = extractSpreadsheetIdGs(overrideSpreadsheetId);
+  if (customId) {
+    try {
+      return SpreadsheetApp.openById(customId);
+    } catch (err) {
+      throw new Error('MODEL_SPREADSHEET_ACCESS_DENIED: ' + (err && err.message ? err.message : customId));
+    }
+  }
+  return openRegistrySpreadsheet();
+}
+
+function buildModelKeyGs(project, modelName) {
+  const norm = function (s) {
+    return String(s == null ? '' : s)
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toUpperCase()
+      .replace(/[^A-Z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '');
+  };
+  const p = norm(project);
+  const m = norm(modelName);
+  return p && m ? p + '_' + m : '';
+}
+
+function makeDefaultLegacyModelGs(registrySs) {
+  return {
+    modelKey: 'P26_CGY4',
+    project: 'P26',
+    modelName: 'CGY4',
+    spreadsheetId: registrySs ? registrySs.getId() : '',
+    a1SheetName: DEFAULT_A1_SHEET,
+    planSheetName: DEFAULT_PLAN_SHEET,
+    pkSheetName: DEFAULT_PK_SHEET,
+    status: 'active',
+    color: '#6366f1',
+    updatedAt: '',
+    isLegacyDefault: true,
+  };
+}
+
+function ensureModelsSheet(registrySs) {
+  let sheet = registrySs.getSheetByName(MODELS_SHEET_NAME);
+  if (!sheet) {
+    sheet = registrySs.insertSheet(MODELS_SHEET_NAME);
+    const header = [
+      'modelKey',
+      'project',
+      'modelName',
+      'spreadsheetId',
+      'a1SheetName',
+      'planSheetName',
+      'pkSheetName',
+      'status',
+      'color',
+      'updatedAt',
+    ];
+    sheet.getRange(1, 1, 1, header.length).setValues([header]);
+    sheet.getRange(1, 1, 1, header.length).setFontWeight('bold');
+    sheet.setFrozenRows(1);
+
+    // Tự seed model mặc định P26 · CGY4 để thêm 4CS4 không làm mất file cũ!
+    const legacy = makeDefaultLegacyModelGs(registrySs);
+    sheet.getRange(2, 1, 1, header.length).setValues([[
+      legacy.modelKey,
+      legacy.project,
+      legacy.modelName,
+      legacy.spreadsheetId,
+      legacy.a1SheetName,
+      legacy.planSheetName,
+      legacy.pkSheetName,
+      legacy.status,
+      legacy.color,
+      new Date().toISOString(),
+    ]]);
+  }
+  return sheet;
+}
+
+function readModelsFromRegistry(registrySs) {
+  const sheet = registrySs.getSheetByName(MODELS_SHEET_NAME);
+  if (!sheet) {
+    return [makeDefaultLegacyModelGs(registrySs)];
+  }
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) {
+    return [makeDefaultLegacyModelGs(registrySs)];
+  }
+  const vals = sheet.getRange(2, 1, lastRow - 1, 10).getValues();
+  const list = [];
+  for (let i = 0; i < vals.length; i++) {
+    const r = vals[i];
+    const modelKey = cleanCellText(r[0]).toUpperCase();
+    const project = cleanCellText(r[1]).toUpperCase();
+    const modelName = cleanCellText(r[2]);
+    const spreadsheetId = extractSpreadsheetIdGs(r[3]);
+    if (!modelKey && !modelName) continue;
+    list.push({
+      modelKey: modelKey || buildModelKeyGs(project, modelName),
+      project: project || 'P26',
+      modelName: modelName || modelKey,
+      spreadsheetId: spreadsheetId || registrySs.getId(),
+      a1SheetName: cleanCellText(r[4]) || DEFAULT_A1_SHEET,
+      planSheetName: cleanCellText(r[5]) || DEFAULT_PLAN_SHEET,
+      pkSheetName: cleanCellText(r[6]) || DEFAULT_PK_SHEET,
+      status: cleanCellText(r[7]).toLowerCase() === 'archived' ? 'archived' : 'active',
+      color: /^#[0-9a-fA-F]{6}$/.test(cleanCellText(r[8])) ? cleanCellText(r[8]) : '#6366f1',
+      updatedAt: r[9] instanceof Date ? r[9].toISOString() : cleanCellText(r[9]),
+      isLegacyDefault: false,
+    });
+  }
+  return list.length > 0 ? list : [makeDefaultLegacyModelGs(registrySs)];
+}
+
+function upsertModelInRegistry(registrySs, rawPayload) {
+  const raw = rawPayload || {};
+  const mode = cleanCellText(raw.mode).toLowerCase() === 'update' ? 'update' : 'create';
+  const originalKey = cleanCellText(raw.originalKey).toUpperCase();
+  const project = cleanCellText(raw.project).toUpperCase();
+  const modelName = cleanCellText(raw.modelName);
+  const spreadsheetId = extractSpreadsheetIdGs(raw.spreadsheetId || raw.spreadsheetUrl);
+  const a1SheetName = cleanCellText(raw.a1SheetName) || DEFAULT_A1_SHEET;
+  const planSheetName = cleanCellText(raw.planSheetName) || DEFAULT_PLAN_SHEET;
+  const pkSheetName = cleanCellText(raw.pkSheetName) || DEFAULT_PK_SHEET;
+  const color = /^#[0-9a-fA-F]{6}$/.test(cleanCellText(raw.color)) ? cleanCellText(raw.color) : '#6366f1';
+  const status = cleanCellText(raw.status).toLowerCase() === 'archived' ? 'archived' : 'active';
+
+  if (!project || /^[=+\-@]/.test(project) || project.length > 24) {
+    return {ok: false, error: 'INVALID_MODEL_DATA: Tên dự án không hợp lệ.'};
+  }
+  if (!modelName || /^[=+\-@]/.test(modelName) || modelName.length > 40) {
+    return {ok: false, error: 'INVALID_MODEL_DATA: Tên Model không hợp lệ.'};
+  }
+  if (!spreadsheetId) {
+    return {ok: false, error: 'INVALID_SPREADSHEET_ID'};
+  }
+  if (
+    /^[=+\-@]/.test(a1SheetName) ||
+    /^[=+\-@]/.test(planSheetName) ||
+    /^[=+\-@]/.test(pkSheetName)
+  ) {
+    return {ok: false, error: 'INVALID_MODEL_DATA: Tên sheet không hợp lệ.'};
+  }
+
+  const sheet = ensureModelsSheet(registrySs);
+  const lastRow = sheet.getLastRow();
+  const existing = lastRow >= 2 ? sheet.getRange(2, 1, lastRow - 1, 10).getValues() : [];
+  const newKey = buildModelKeyGs(project, modelName);
+
+  let targetRow = -1;
+  for (let i = 0; i < existing.length; i++) {
+    const rk = cleanCellText(existing[i][0]).toUpperCase();
+    const rId = extractSpreadsheetIdGs(existing[i][3]);
+    if (mode === 'update' && rk === originalKey) {
+      targetRow = i + 2;
+      continue;
+    }
+    if (rk === newKey) {
+      return {ok: false, error: 'MODEL_EXISTS: ' + project + ' · ' + modelName};
+    }
+    if (rId && rId === spreadsheetId) {
+      return {ok: false, error: 'MODEL_SHEET_DUPLICATE: ' + cleanCellText(existing[i][1]) + ' · ' + cleanCellText(existing[i][2])};
+    }
+  }
+
+  if (mode === 'update' && targetRow === -1) {
+    return {ok: false, error: 'MODEL_NOT_FOUND'};
+  }
+
+  const nowIso = new Date().toISOString();
+  const savedKey = mode === 'update' ? originalKey : newKey;
+  const rowVals = [
+    savedKey,
+    project,
+    modelName,
+    spreadsheetId,
+    a1SheetName,
+    planSheetName,
+    pkSheetName,
+    status,
+    color,
+    nowIso,
+  ];
+  const writeRow = targetRow !== -1 ? targetRow : Math.max(2, lastRow + 1);
+  sheet.getRange(writeRow, 1, 1, 10).setValues([rowVals]);
+
+  return {
+    ok: true,
+    mode: mode,
+    model: {
+      modelKey: savedKey,
+      project: project,
+      modelName: modelName,
+      spreadsheetId: spreadsheetId,
+      a1SheetName: a1SheetName,
+      planSheetName: planSheetName,
+      pkSheetName: pkSheetName,
+      status: status,
+      color: color,
+      updatedAt: nowIso,
+      isLegacyDefault: false,
+    },
+    models: readModelsFromRegistry(registrySs),
+  };
+}
+
+function setModelStatusInRegistry(registrySs, modelKey, nextStatus) {
+  const key = cleanCellText(modelKey).toUpperCase();
+  const status = cleanCellText(nextStatus).toLowerCase() === 'archived' ? 'archived' : 'active';
+  if (!key) return {ok: false, error: 'MODEL_NOT_FOUND'};
+  const sheet = ensureModelsSheet(registrySs);
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) return {ok: false, error: 'MODEL_NOT_FOUND'};
+  const vals = sheet.getRange(2, 1, lastRow - 1, 1).getValues();
+  for (let i = 0; i < vals.length; i++) {
+    if (cleanCellText(vals[i][0]).toUpperCase() === key) {
+      const nowIso = new Date().toISOString();
+      sheet.getRange(i + 2, 8, 1, 1).setValue(status);
+      sheet.getRange(i + 2, 10, 1, 1).setValue(nowIso);
+      return {
+        ok: true,
+        modelKey: key,
+        status: status,
+        models: readModelsFromRegistry(registrySs),
+      };
+    }
+  }
+  return {ok: false, error: 'MODEL_NOT_FOUND'};
+}
+
+function inspectSpreadsheetById(spreadsheetIdInput) {
+  const id = extractSpreadsheetIdGs(spreadsheetIdInput);
+  if (!id) {
+    return {ok: false, error: 'INVALID_SPREADSHEET_ID'};
+  }
+  let targetSs;
+  try {
+    targetSs = SpreadsheetApp.openById(id);
+  } catch (err) {
+    return {
+      ok: false,
+      error: 'MODEL_SPREADSHEET_ACCESS_DENIED: ' + (err && err.message ? err.message : id),
+    };
+  }
+  const sheetNames = targetSs.getSheets().map(function (sh) {
+    return sh.getName();
+  });
+  const a1 = findSheetFlexible(targetSs, DEFAULT_A1_SHEET, ['master', 'quycach']);
+  const plan = findSheetFlexible(targetSs, DEFAULT_PLAN_SHEET, ['planship', 'shippingplan', 'shipment']);
+  const pk = findSheetFlexible(targetSs, DEFAULT_PK_SHEET, ['checksheetpk', 'checksheet', 'packing']);
+  return {
+    ok: true,
+    data: {
+      spreadsheetId: id,
+      spreadsheetName: targetSs.getName(),
+      sheetNames: sheetNames,
+      detected: {
+        a1SheetName: a1 ? a1.getName() : '',
+        planSheetName: plan ? plan.getName() : '',
+        pkSheetName: pk ? pk.getName() : '',
+      },
+    },
+  };
 }
 
 function normHeader(raw) {
@@ -804,7 +1209,30 @@ function doGet(e) {
     }
 
     const action = String(params.action || 'ping');
-    const ss = openTargetSpreadsheet();
+
+    if (action === 'listModels') {
+      const registrySs = openRegistrySpreadsheet();
+      if (!registrySs) {
+        return jsonResponse({ok: false, error: 'SPREADSHEET_NOT_FOUND'});
+      }
+      return jsonResponse({
+        ok: true,
+        data: {
+          registrySpreadsheetName: registrySs.getName(),
+          models: readModelsFromRegistry(registrySs),
+        },
+      });
+    }
+
+    if (action === 'inspectSpreadsheet') {
+      const inspected = inspectSpreadsheetById(params.spreadsheetId);
+      if (!inspected.ok) {
+        return jsonResponse({ok: false, error: inspected.error});
+      }
+      return jsonResponse({ok: true, data: inspected.data});
+    }
+
+    const ss = openTargetSpreadsheet(params.spreadsheetId);
     if (!ss) {
       return jsonResponse({ok: false, error: 'SPREADSHEET_NOT_FOUND'});
     }
@@ -814,7 +1242,11 @@ function doGet(e) {
       params.planSheet || DEFAULT_PLAN_SHEET,
     ).trim();
 
-    const mappingInfo = readColumnMappingFromSheet(ss);
+    const mappingInfo = readColumnMappingFromSheet(
+      ss,
+      params.modelKey,
+      openRegistrySpreadsheet(),
+    );
 
     if (action === 'getColumnMapping') {
       return jsonResponse({
@@ -1093,14 +1525,58 @@ function doPost(e) {
     SpreadsheetApp.flush();
 
     const action = String(body.action || '');
-    const ss = openTargetSpreadsheet();
+
+    if (action === 'upsertModel') {
+      const adminAuth = verifyAdminJwt(body.authToken);
+      if (!adminAuth.ok) {
+        return jsonResponse({ok: false, error: adminAuth.error});
+      }
+      const registrySs = openRegistrySpreadsheet();
+      if (!registrySs) {
+        return jsonResponse({ok: false, error: 'SPREADSHEET_NOT_FOUND'});
+      }
+      const savedModel = upsertModelInRegistry(registrySs, body);
+      if (!savedModel.ok) {
+        return jsonResponse({ok: false, error: savedModel.error});
+      }
+      return jsonResponse({ok: true, data: savedModel});
+    }
+
+    if (action === 'setModelStatus') {
+      const adminAuth = verifyAdminJwt(body.authToken);
+      if (!adminAuth.ok) {
+        return jsonResponse({ok: false, error: adminAuth.error});
+      }
+      const registrySs = openRegistrySpreadsheet();
+      if (!registrySs) {
+        return jsonResponse({ok: false, error: 'SPREADSHEET_NOT_FOUND'});
+      }
+      const statusRes = setModelStatusInRegistry(
+        registrySs,
+        body.modelKey,
+        body.status,
+      );
+      if (!statusRes.ok) {
+        return jsonResponse({ok: false, error: statusRes.error});
+      }
+      return jsonResponse({ok: true, data: statusRes});
+    }
+
+    const ss = openTargetSpreadsheet(body.spreadsheetId);
     if (!ss) {
       return jsonResponse({ok: false, error: 'SPREADSHEET_NOT_FOUND'});
     }
 
     if (action === 'saveColumnMapping') {
-      // Cho phép cả user thường / chưa đăng nhập tùy chỉnh mapping cột khi làm Order Packing từ file DC
-      const saved = saveColumnMappingToSheet(ss, body.columnMapping);
+      // Cho phép cả user thường / chưa đăng nhập tùy chỉnh mapping cột khi làm Order Packing từ file DC.
+      // Lưu tập trung tại _AppConfig của DB chung (theo key từng modelKey) để không tạo tab rác ở file model!
+      const registrySs = openRegistrySpreadsheet();
+      const saved = saveColumnMappingToSheet(
+        ss,
+        body.columnMapping,
+        body.modelKey,
+        registrySs,
+      );
       return jsonResponse({
         ok: true,
         data: {
@@ -1108,6 +1584,8 @@ function doPost(e) {
           columnMapping: saved.mapping,
           columnMappingMeta: {
             source: saved.source,
+            scope: saved.scope,
+            configKey: saved.configKey,
             updatedAt: saved.updatedAt,
             sheetName: CONFIG_SHEET_NAME,
           },
@@ -1126,7 +1604,11 @@ function doPost(e) {
         }
       }
 
-      const storedMappingInfo = readColumnMappingFromSheet(ss);
+      const storedMappingInfo = readColumnMappingFromSheet(
+        ss,
+        body.modelKey,
+        openRegistrySpreadsheet(),
+      );
       const activeMapping = body.columnMapping
         ? normalizeColumnMapping(body.columnMapping)
         : storedMappingInfo.mapping;
@@ -1417,7 +1899,11 @@ function doPost(e) {
         return jsonResponse({ok: false, error: adminAuth.error});
       }
 
-      const storedMappingInfo = readColumnMappingFromSheet(ss);
+      const storedMappingInfo = readColumnMappingFromSheet(
+        ss,
+        body.modelKey,
+        openRegistrySpreadsheet(),
+      );
       const activeMapping = body.columnMapping
         ? normalizeColumnMapping(body.columnMapping)
         : storedMappingInfo.mapping;

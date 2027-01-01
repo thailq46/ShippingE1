@@ -50,6 +50,24 @@ function mapErrorCode(errorText) {
   if (code.includes('ROW_CONFLICT')) {
     return 'Dòng này vừa được người khác cập nhật trên Google Sheets. Vui lòng tải lại dữ liệu mới nhất trước khi sửa.';
   }
+  if (code.includes('MODEL_SPREADSHEET_ACCESS_DENIED')) {
+    return 'Chưa mở được file Google Sheets này. Hãy Share quyền "Editor" cho tài khoản Google chạy Web App rồi thử lại.';
+  }
+  if (code.includes('INVALID_SPREADSHEET_ID')) {
+    return 'Đường link hoặc Spreadsheet ID không hợp lệ. Hãy copy nguyên link từ thanh địa chỉ Google Sheets.';
+  }
+  if (code.includes('MODEL_EXISTS')) {
+    return `Model đã tồn tại (${code.split(':').slice(1).join(':').trim()}).`;
+  }
+  if (code.includes('MODEL_SHEET_DUPLICATE')) {
+    return `File Google Sheets này đã được gắn cho model khác (${code.split(':').slice(1).join(':').trim()}).`;
+  }
+  if (code.includes('MODEL_NOT_FOUND')) {
+    return 'Không tìm thấy Model tương ứng trong tab _Models.';
+  }
+  if (code.includes('INVALID_MODEL_DATA')) {
+    return code.split(':').slice(1).join(':').trim() || 'Thông tin Model không hợp lệ.';
+  }
   if (code.includes('SKU_EXISTS')) {
     return `Mã SKU đã tồn tại trong Master A1 (${code.split(':').slice(1).join(':').trim()}).`;
   }
@@ -80,7 +98,7 @@ function mapErrorCode(errorText) {
   return code || 'Lỗi không xác định từ Google Apps Script.';
 }
 
-async function getOrderPackingRequest(config, action, extraParams = {}) {
+async function getOrderPackingRequest(config, action, extraParams = {}, { signal } = {}) {
   const base = normalizeWebAppUrl(config?.webAppUrl);
   const url = new URL(base);
   url.searchParams.set('action', action);
@@ -90,8 +108,12 @@ async function getOrderPackingRequest(config, action, extraParams = {}) {
 
   const a1Sheet = String(config?.a1SheetName || 'A1').trim();
   const planSheet = String(config?.planSheetName || 'Plan ship').trim();
+  const spreadsheetId = String(config?.spreadsheetId || '').trim();
+  const modelKey = String(config?.modelKey || '').trim();
   if (a1Sheet) url.searchParams.set('a1Sheet', a1Sheet);
   if (planSheet) url.searchParams.set('planSheet', planSheet);
+  if (spreadsheetId) url.searchParams.set('spreadsheetId', spreadsheetId);
+  if (modelKey) url.searchParams.set('modelKey', modelKey);
 
   Object.entries(extraParams).forEach(([k, v]) => {
     if (v !== undefined && v !== null) {
@@ -106,6 +128,7 @@ async function getOrderPackingRequest(config, action, extraParams = {}) {
       {
         method: 'GET',
         redirect: 'follow',
+        ...(signal ? { signal } : {}),
       },
       {
         timeoutMs: REQUEST_TIMEOUT_MS,
@@ -114,7 +137,7 @@ async function getOrderPackingRequest(config, action, extraParams = {}) {
       },
     );
   } catch (err) {
-    if (isTimeoutError(err)) throw err;
+    if (isTimeoutError(err) || err?.name === 'AbortError') throw err;
     throw new Error(
       'Không kết nối được tới Google Apps Script (kiểm tra mạng, URL hoặc tường lửa chặn redirect).',
     );
@@ -145,9 +168,13 @@ async function getOrderPackingRequest(config, action, extraParams = {}) {
 async function postOrderPackingRequest(config, payload, failMessage = 'Gửi dữ liệu thất bại.') {
   const base = normalizeWebAppUrl(config?.webAppUrl);
   const apiKey = String(config?.apiKey || '').trim();
+  const spreadsheetId = String(config?.spreadsheetId || '').trim();
+  const modelKey = String(config?.modelKey || '').trim();
   const body = {
     ...payload,
     ...(apiKey ? { apiKey } : {}),
+    ...(spreadsheetId && !payload.spreadsheetId ? { spreadsheetId } : {}),
+    ...(modelKey && !payload.modelKey ? { modelKey } : {}),
   };
 
   let response;
@@ -203,12 +230,17 @@ export function pingOrderPackingSheet(config) {
 
 export function fetchOrderPackingSheet(
   config,
-  { wantA1 = true, wantPlan = true } = {},
+  { wantA1 = true, wantPlan = true, signal } = {},
 ) {
-  return getOrderPackingRequest(config, 'load', {
-    wantA1: wantA1 ? '1' : '0',
-    wantPlan: wantPlan ? '1' : '0',
-  });
+  return getOrderPackingRequest(
+    config,
+    'load',
+    {
+      wantA1: wantA1 ? '1' : '0',
+      wantPlan: wantPlan ? '1' : '0',
+    },
+    { signal },
+  );
 }
 
 export function fetchOrderPackingColumnMapping(config) {
@@ -325,5 +357,41 @@ export function deleteA1RowOnSheet(
       ...(authToken ? { authToken } : {}),
     },
     'Xóa SKU Master A1 thất bại.',
+  );
+}
+
+export function fetchOrderPackingModels(config) {
+  // Luôn đọc danh bạ _Models ở DB chung (không gửi spreadsheetId/modelKey con)
+  return getOrderPackingRequest({ ...config, spreadsheetId: '', modelKey: '' }, 'listModels');
+}
+
+export function inspectOrderPackingSpreadsheet(config, spreadsheetId) {
+  return getOrderPackingRequest({ ...config, spreadsheetId: '', modelKey: '' }, 'inspectSpreadsheet', {
+    spreadsheetId,
+  });
+}
+
+export function upsertOrderPackingModel(config, payload, authToken = '') {
+  return postOrderPackingRequest(
+    { ...config, spreadsheetId: '', modelKey: '' },
+    {
+      action: 'upsertModel',
+      ...payload,
+      ...(authToken ? { authToken } : {}),
+    },
+    'Lưu Model thất bại.',
+  );
+}
+
+export function setOrderPackingModelStatus(config, modelKey, status, authToken = '') {
+  return postOrderPackingRequest(
+    { ...config, spreadsheetId: '', modelKey: '' },
+    {
+      action: 'setModelStatus',
+      modelKey,
+      status,
+      ...(authToken ? { authToken } : {}),
+    },
+    'Cập nhật trạng thái Model thất bại.',
   );
 }

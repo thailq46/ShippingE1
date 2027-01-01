@@ -5,6 +5,7 @@ import {
   Database,
   Download,
   FileSpreadsheet,
+  FolderKanban,
   Layers,
   Loader2,
   Package,
@@ -23,6 +24,7 @@ import { useConfirm } from '../components/common/ConfirmDialog';
 import { Modal } from '../components/common/Modal';
 import { Select } from '../components/common/Select';
 import { DcShipmentImportModal } from '../components/order-packing/DcShipmentImportModal';
+import { ModelManagerModal } from '../components/order-packing/ModelManagerModal';
 import {
   buildA1Map,
   buildMultiPalletColorMap,
@@ -43,6 +45,10 @@ import {
   toggleAllPkSelection,
   writeRichTableToClipboard,
 } from '../utils/pkCopyHelpers';
+import {
+  formatModelBadgeLabel,
+  groupModelsByProject,
+} from '../utils/modelRegistryHelpers';
 
 const PAGE_SIZE = 80;
 
@@ -203,6 +209,35 @@ export function OrderPackingPage({ store, auth, onOpenLogin, showToast }) {
 
   // DC Shipment -> Order Packing modal
   const [dcModalOpen, setDcModalOpen] = useState(false);
+
+  // Multi-Project / Multi-Model manager modal
+  const [modelModalOpen, setModelModalOpen] = useState(false);
+
+  const modelGroups = useMemo(
+    () => groupModelsByProject(store.models || [], { includeArchived: false }),
+    [store.models],
+  );
+  const activeProject = store.activeModel?.project || modelGroups.projects[0] || 'P26';
+  const activeProjectModels = modelGroups.byProject[activeProject] || [];
+
+  const handleSwitchModelClean = async (nextKey, explicitModel = null) => {
+    setSearchQuery('');
+    setWeekFilter('ALL');
+    setDateFilter('ALL');
+    setFwdFilter('ALL');
+    setCountryFilter('ALL');
+    setTypeFilter('ALL');
+    setLayerFilter('ALL');
+    setA1Search('');
+    setPlanPage(1);
+    setPkPage(1);
+    setA1Page(1);
+    setPkCopyMode(false);
+    setPkSelectedIds(new Set());
+    setPlanModalOpen(false);
+    setA1ModalOpen(false);
+    await store.switchModel?.(nextKey, explicitModel);
+  };
 
   // Google Sheets sync modal
   const [gsModalOpen, setGsModalOpen] = useState(false);
@@ -774,18 +809,63 @@ export function OrderPackingPage({ store, auth, onOpenLogin, showToast }) {
         <div className="op-hero-left">
           <div className="op-hero-title-row">
             <h2 className="op-hero-title">Order Packing &amp; Chia Pallet</h2>
-            <span className="op-project-pill" title="Tên Project trên Check sheet PK">
-              Project:
-              <input
-                type="text"
-                className="op-project-input"
-                value={store.projectName}
-                readOnly={!canEdit}
-                disabled={!canEdit}
-                onChange={(e) => store.setProjectName(e.target.value)}
-                aria-label="Tên Project"
+            <span
+              className="op-model-active-badge"
+              style={{
+                borderColor: store.activeModel?.color || '#6366f1',
+                color: store.activeModel?.color || '#6366f1',
+              }}
+              title="Dự án · Model đang mở"
+            >
+              <span
+                className="op-model-dot"
+                style={{ backgroundColor: store.activeModel?.color || '#6366f1' }}
               />
+              {formatModelBadgeLabel(store.activeModel)}
             </span>
+            {modelGroups.projects.length > 0 && (
+              <div className="op-model-switcher">
+                <select
+                  className="op-model-select"
+                  aria-label="Chọn dự án"
+                  value={activeProject}
+                  onChange={(e) => {
+                    const nextProj = e.target.value;
+                    const first = (modelGroups.byProject[nextProj] || [])[0];
+                    if (first) handleSwitchModelClean(first.modelKey, first);
+                  }}
+                >
+                  {modelGroups.projects.map((p) => (
+                    <option key={p} value={p}>
+                      {p}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  className="op-model-select"
+                  aria-label="Chọn Model"
+                  value={store.activeModelKey || ''}
+                  onChange={(e) => handleSwitchModelClean(e.target.value)}
+                >
+                  {activeProjectModels.map((m) => (
+                    <option key={m.modelKey} value={m.modelKey}>
+                      {m.modelName}
+                    </option>
+                  ))}
+                </select>
+                {canEdit && (
+                  <button
+                    type="button"
+                    className="btn btn-sm op-model-manage-btn"
+                    title="Thêm / Sửa / Lưu trữ Dự án & Model"
+                    onClick={() => setModelModalOpen(true)}
+                  >
+                    <FolderKanban size={13} />
+                    Quản lý Model
+                  </button>
+                )}
+              </div>
+            )}
             {store.isLiveDb && (
               <span
                 className={`op-live-badge${
@@ -816,15 +896,17 @@ export function OrderPackingPage({ store, auth, onOpenLogin, showToast }) {
           </div>
           <p className="op-hero-sub">
             {store.isLiveDb
-              ? `Kết nối trực tiếp Google Sheets${
-                  store.syncConfig?.spreadsheetName
-                    ? `: ${store.syncConfig.spreadsheetName}`
-                    : ''
-                }${
-                  store.syncConfig?.lastSyncedAt
-                    ? ` · Cập nhật lúc ${formatSyncedAt(store.syncConfig.lastSyncedAt)}`
-                    : ''
-                }`
+              ? store.isSyncing && !store.syncConfig?.spreadsheetName
+                ? `Đang tải dữ liệu ${formatModelBadgeLabel(store.activeModel)} từ Google Sheets...`
+                : `Kết nối trực tiếp Google Sheets${
+                    store.syncConfig?.spreadsheetName
+                      ? `: ${store.syncConfig.spreadsheetName}`
+                      : ''
+                  }${
+                    store.syncConfig?.lastSyncedAt
+                      ? ` · Cập nhật lúc ${formatSyncedAt(store.syncConfig.lastSyncedAt)}`
+                      : ''
+                  }`
               : store.lastFileName
                 ? `Nguồn gần nhất: ${store.lastFileName}`
                 : 'Kết nối Google Sheets Live DB hoặc nạp file Excel → tự động tính công thức & tách pallet (lẻ trước, chẵn sau).'}
@@ -2532,6 +2614,19 @@ export function OrderPackingPage({ store, auth, onOpenLogin, showToast }) {
         isSavingMapping={store.isSavingMapping}
         onSaveColumnMapping={store.saveColumnMapping}
         onCommit={store.appendFromDcShipment}
+        showToast={showToast}
+      />
+
+      <ModelManagerModal
+        open={modelModalOpen}
+        models={store.models || []}
+        activeModelKey={store.activeModelKey}
+        isSaving={store.isSavingModel}
+        onClose={() => setModelModalOpen(false)}
+        onInspectSpreadsheet={store.inspectModelSpreadsheet}
+        onSaveModel={store.saveModel}
+        onToggleStatus={store.toggleModelStatus}
+        onSelectModel={handleSwitchModelClean}
         showToast={showToast}
       />
 
