@@ -48,6 +48,7 @@ const VERSION_HEADERS = [
   'schema_json',
   'raw_file_url',
   'created_by',
+  'created_by_email',
   'created_at',
 ];
 
@@ -91,8 +92,63 @@ function ensureSheet(ss, name, headers) {
   if (sheet.getLastRow() === 0) {
     sheet.appendRow(headers);
     sheet.setFrozenRows(1);
+    return sheet;
   }
+  // Safe additive migration: append any missing columns at the end without shifting existing rows
+  const lastCol = Math.max(sheet.getLastColumn(), headers.length);
+  const currentRow1 = sheet
+    .getRange(1, 1, 1, lastCol)
+    .getValues()[0]
+    .map(function (h) {
+      return String(h || '').trim();
+    });
+  while (currentRow1.length > 0 && !currentRow1[currentRow1.length - 1]) {
+    currentRow1.pop();
+  }
+  const existingSet = {};
+  currentRow1.forEach(function (h) {
+    if (h) existingSet[h] = true;
+  });
+  headers.forEach(function (h) {
+    if (!existingSet[h]) {
+      currentRow1.push(h);
+      sheet.getRange(1, currentRow1.length).setValue(h);
+    }
+  });
   return sheet;
+}
+
+function getSheetHeaders(sheet, fallbackHeaders) {
+  const lastCol = sheet.getLastColumn();
+  if (lastCol <= 0) return fallbackHeaders.slice();
+  const row1 = sheet
+    .getRange(1, 1, 1, lastCol)
+    .getValues()[0]
+    .map(function (h) {
+      return String(h || '').trim();
+    });
+  while (row1.length > 0 && !row1[row1.length - 1]) {
+    row1.pop();
+  }
+  return row1.length > 0 ? row1 : fallbackHeaders.slice();
+}
+
+function appendObjectRow(sheet, fallbackHeaders, obj) {
+  const headers = getSheetHeaders(sheet, fallbackHeaders);
+  const row = headers.map(function (h) {
+    return obj[h] !== undefined ? obj[h] : '';
+  });
+  sheet.appendRow(row);
+}
+
+function getCallerGoogleEmail(fallbackEmail) {
+  try {
+    const email = String(Session.getActiveUser().getEmail() || '').trim();
+    if (email) return email;
+  } catch (err) {
+    // Expected when deployed as "Execute as: Me" with "Who has access: Anyone"
+  }
+  return String(fallbackEmail || '').trim();
 }
 
 function ensureDatabase() {
@@ -325,14 +381,15 @@ function authenticateRequestToken(usersSheet, token, requireAdmin) {
   return {ok: true, payload: verified.payload, user: pub};
 }
 
-function readRowsAsObjects(sheet, headers) {
+function readRowsAsObjects(sheet, fallbackHeaders) {
   const lastRow = sheet.getLastRow();
   if (lastRow <= 1) return [];
+  const headers = getSheetHeaders(sheet, fallbackHeaders);
   const values = sheet.getRange(2, 1, lastRow - 1, headers.length).getValues();
   return values.map((row, idx) => {
     const obj = {_rowNumber: idx + 2};
     headers.forEach((h, c) => {
-      obj[h] = row[c];
+      if (h) obj[h] = row[c];
     });
     return obj;
   });
@@ -386,6 +443,7 @@ function serializeVersion(row) {
     schema: schema,
     rawFileUrl: String(row.raw_file_url || ''),
     createdBy: String(row.created_by || 'Admin'),
+    createdByEmail: String(row.created_by_email || ''),
     createdAt: toIsoOrString(row.created_at),
     syncStatus: 'synced',
   };
@@ -471,6 +529,7 @@ function doGet(e) {
         data: {
           spreadsheetName: ss.getName(),
           serverTime: new Date().toISOString(),
+          callerEmail: getCallerGoogleEmail(''),
           familiesCount: Math.max(0, familiesSheet.getLastRow() - 1),
           versionsCount: Math.max(0, versionsSheet.getLastRow() - 1),
           usersCount: Math.max(0, usersSheet.getLastRow() - 1),
@@ -679,17 +738,22 @@ function doPost(e) {
         toIsoOrString(f.updatedAt) || nowIso,
       ]);
 
-      const versionRows = versions.map((v) => [
-        String(v.versionId || ''),
-        String(v.familyId || ''),
-        Number(v.version) || 1,
-        String(v.sourceType || 'default'),
-        String(v.changeNote || ''),
-        stringifySchemaChecked(v.schema),
-        String(v.rawFileUrl || ''),
-        String(v.createdBy || 'System'),
-        toIsoOrString(v.createdAt) || nowIso,
-      ]);
+      const versionActualHeaders = getSheetHeaders(versionsSheet, VERSION_HEADERS);
+      const versionRows = versions.map((v) => {
+        const obj = {
+          version_id: String(v.versionId || 'ver_' + Utilities.getUuid()),
+          family_id: String(v.familyId || ''),
+          version: Number(v.version) || 1,
+          source_type: String(v.sourceType || 'default'),
+          change_note: String(v.changeNote || ''),
+          schema_json: stringifySchemaChecked(v.schema),
+          raw_file_url: String(v.rawFileUrl || ''),
+          created_by: String(v.createdBy || 'System'),
+          created_by_email: getCallerGoogleEmail(v.createdByEmail),
+          created_at: toIsoOrString(v.createdAt) || nowIso,
+        };
+        return versionActualHeaders.map((h) => (obj[h] !== undefined ? obj[h] : ''));
+      });
 
       if (familyRows.length > 0) {
         familiesSheet
@@ -698,7 +762,7 @@ function doPost(e) {
       }
       if (versionRows.length > 0) {
         versionsSheet
-          .getRange(2, 1, versionRows.length, VERSION_HEADERS.length)
+          .getRange(2, 1, versionRows.length, versionActualHeaders.length)
           .setValues(versionRows);
       }
 
@@ -720,6 +784,7 @@ function doPost(e) {
       const sourceType = String(body.sourceType || 'manual_edit');
       const changeNote = String(body.changeNote || '');
       const createdBy = String(body.createdBy || 'Admin');
+      const createdByEmail = getCallerGoogleEmail(body.createdByEmail);
       const setActive = body.setActive !== false;
 
       if (!familyId) {
@@ -738,7 +803,7 @@ function doPost(e) {
             ? String(existingFamily.match_keywords || '')
             : '';
 
-      // Server computes next version atomically to avoid version collision
+      // Server computes next version atomically under ScriptLock & uses UUID versionId
       const versions = readRowsAsObjects(versionsSheet, VERSION_HEADERS);
       const maxVerInSheet = versions
         .filter((v) => String(v.family_id) === familyId)
@@ -747,7 +812,14 @@ function doPost(e) {
         ? Number(existingFamily.latest_version) || 0
         : 0;
       const nextVersion = Math.max(maxVerInSheet, latestFromFamily) + 1;
-      const versionId = familyId + '_v' + nextVersion;
+      const requestedVersionId = String(body.versionId || '').trim();
+      const idAlreadyTaken =
+        requestedVersionId &&
+        versions.some((v) => String(v.version_id) === requestedVersionId);
+      const versionId =
+        requestedVersionId && !idAlreadyTaken
+          ? requestedVersionId
+          : 'ver_' + Utilities.getUuid();
 
       const driveResult = saveRawFileToDrive(
         body.rawFileBase64,
@@ -755,17 +827,18 @@ function doPost(e) {
         body.rawFileMimeType,
       );
 
-      versionsSheet.appendRow([
-        versionId,
-        familyId,
-        nextVersion,
-        sourceType,
-        changeNote,
-        schemaJson,
-        driveResult.url,
-        createdBy,
-        nowIso,
-      ]);
+      appendObjectRow(versionsSheet, VERSION_HEADERS, {
+        version_id: versionId,
+        family_id: familyId,
+        version: nextVersion,
+        source_type: sourceType,
+        change_note: changeNote,
+        schema_json: schemaJson,
+        raw_file_url: driveResult.url,
+        created_by: createdBy,
+        created_by_email: createdByEmail,
+        created_at: nowIso,
+      });
 
       const activeVersionId =
         setActive || !existingFamily
@@ -815,6 +888,7 @@ function doPost(e) {
           schema: schema,
           rawFileUrl: driveResult.url,
           createdBy: createdBy,
+          createdByEmail: createdByEmail,
           createdAt: nowIso,
           syncStatus: 'synced',
         },
@@ -867,6 +941,10 @@ function doPost(e) {
     }
 
     if (action === 'deleteFamily') {
+      const auth = authenticateRequestToken(usersSheet, body.token, true);
+      if (!auth.ok) {
+        return jsonResponse({ok: false, error: auth.error});
+      }
       const familyId = String(body.familyId || '').trim();
       if (!familyId) {
         return jsonResponse({ok: false, error: 'MISSING_FAMILY_ID'});

@@ -23,6 +23,21 @@ function normalizeWebAppUrl(url) {
 
 function mapErrorCode(errorText) {
   const code = String(errorText || '');
+  if (code.includes('FORBIDDEN_ADMIN_ONLY')) {
+    return 'Chỉ tài khoản Admin mới có quyền xóa mẫu biên bản.';
+  }
+  if (code.includes('AUTH_REQUIRED')) {
+    return 'Vui lòng đăng nhập bằng tài khoản Admin để thực hiện thao tác này.';
+  }
+  if (code.includes('TOKEN_EXPIRED')) {
+    return 'Phiên đăng nhập Admin đã hết hạn (10 phút). Vui lòng đăng nhập lại.';
+  }
+  if (code.includes('TOKEN_INVALID')) {
+    return 'Phiên đăng nhập không hợp lệ. Vui lòng đăng nhập lại.';
+  }
+  if (code.includes('USER_DISABLED_OR_NOT_FOUND')) {
+    return 'Tài khoản Admin đã bị khóa hoặc không tồn tại.';
+  }
   if (code.includes('UNAUTHORIZED')) {
     return 'Sai API Key hoặc Script Properties chưa khớp apiKey.';
   }
@@ -192,9 +207,11 @@ export function setActiveVersion(webAppUrl, apiKey, familyId, activeVersionId) {
   });
 }
 
-export function deleteFamily(webAppUrl, apiKey, familyId) {
+export function deleteFamily(webAppUrl, apiKey, familyId, token = '') {
+  const trimmedToken = String(token || '').trim();
   return postRequest(webAppUrl, apiKey, {
     action: 'deleteFamily',
     familyId,
+    ...(trimmedToken ? {token: trimmedToken} : {}),
   });
 }

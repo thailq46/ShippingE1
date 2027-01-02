@@ -3,8 +3,11 @@ import {
   buildBlankSchema,
   cloneSchema,
   normalizeSchemaForRender,
-  slugifyFamilyId,
 } from '../data/defaultTemplates';
+import {
+  generateTemplateFamilyId,
+  generateTemplateVersionId,
+} from '../utils/uuid';
 import {
   exportTemplatesBackupJson,
   mergeBackupData,
@@ -92,7 +95,7 @@ function hasRemoteUpdates(localFamilies, remoteFamilies) {
   });
 }
 
-export function useTemplateManager(showToast) {
+export function useTemplateManager(showToast, auth = null) {
   const [isReady, setIsReady] = useState(false);
   const [storageMode, setStorageMode] = useState('IndexedDB');
   const [families, setFamilies] = useState([]);
@@ -287,23 +290,22 @@ export function useTemplateManager(showToast) {
     ],
   );
 
-  // Flow 2: Create new family
+  // Flow 2: Create new family (UUID prevents collisions when multiple users create concurrently)
   const createFamily = useCallback(
     async (customName = '') => {
       const displayName =
         String(customName || '').trim() || `Hãng mới ${families.length + 1}`;
-      let baseSlug = slugifyFamilyId(displayName);
-      let familyId = baseSlug;
-      let suffix = 2;
-      while (families.some((f) => f.familyId === familyId)) {
-        familyId = `${baseSlug}-${suffix}`;
-        suffix += 1;
-      }
-
+      const familyId = generateTemplateFamilyId();
+      const versionId = generateTemplateVersionId();
       const nowIso = new Date().toISOString();
-      const versionId = `${familyId}_v1`;
       const hasRemote = Boolean(syncConfigRef.current.webAppUrl?.trim());
       const status = hasRemote ? 'pending' : 'local';
+      const defaultAuthor =
+        auth?.user?.displayName ||
+        auth?.user?.username ||
+        syncConfigRef.current.defaultAuthor ||
+        'Admin';
+      const defaultEmail = String(auth?.user?.email || '').trim();
 
       const newFamily = {
         familyId,
@@ -320,7 +322,8 @@ export function useTemplateManager(showToast) {
         version: 1,
         sourceType: 'manual_edit',
         changeNote: 'Tạo mẫu mới',
-        createdBy: syncConfigRef.current.defaultAuthor || 'Admin',
+        createdBy: defaultAuthor,
+        createdByEmail: defaultEmail,
         createdAt: nowIso,
         schema: buildBlankSchema(displayName),
         rawFileUrl: '',
@@ -338,7 +341,7 @@ export function useTemplateManager(showToast) {
       showToast?.(`Đã tạo mẫu mới "${displayName}" (${storageMode}).`);
       return newFamily;
     },
-    [families, showToast, storageMode],
+    [auth?.user?.displayName, auth?.user?.email, auth?.user?.username, families.length, showToast, storageMode],
   );
 
   const duplicateFamily = useCallback(
@@ -351,17 +354,18 @@ export function useTemplateManager(showToast) {
       if (!sourceVersion) return null;
 
       const copyName = `${source.name} (Bản sao)`;
-      let familyId = `${source.familyId}-copy`;
-      let suffix = 2;
-      while (families.some((f) => f.familyId === familyId)) {
-        familyId = `${source.familyId}-copy-${suffix}`;
-        suffix += 1;
-      }
-
+      const familyId = generateTemplateFamilyId();
+      const versionId = generateTemplateVersionId();
       const nowIso = new Date().toISOString();
-      const versionId = `${familyId}_v1`;
-      const hasRemote = Boolean(syncConfigRef.current.webAppUrl?.trim());
+      const cfg = syncConfigRef.current;
+      const hasRemote = Boolean(cfg.webAppUrl?.trim());
       const status = hasRemote ? 'pending' : 'local';
+      const defaultAuthor =
+        auth?.user?.displayName ||
+        auth?.user?.username ||
+        cfg.defaultAuthor ||
+        'Admin';
+      const defaultEmail = String(auth?.user?.email || '').trim();
       const copiedSchema = cloneSchema(sourceVersion.schema);
       copiedSchema.displayForwarder = copyName;
       copiedSchema.signatureCarrier = copyName;
@@ -381,7 +385,8 @@ export function useTemplateManager(showToast) {
         version: 1,
         sourceType: 'manual_edit',
         changeNote: `Nhân bản từ ${source.name} v${sourceVersion.version}`,
-        createdBy: syncConfigRef.current.defaultAuthor || 'Admin',
+        createdBy: defaultAuthor,
+        createdByEmail: defaultEmail,
         createdAt: nowIso,
         schema: copiedSchema,
         rawFileUrl: '',
@@ -401,14 +406,92 @@ export function useTemplateManager(showToast) {
       });
       setVersions((prev) => [newVersion, ...prev]);
       setSelectedFamilyId(familyId);
-      showToast?.(`Đã nhân bản "${source.name}" thành "${copyName}".`);
-      return newFamily;
+
+      if (!hasRemote) {
+        showToast?.(`Đã nhân bản "${source.name}" thành "${copyName}".`);
+        return newFamily;
+      }
+
+      // Immediately sync the duplicated template to Google Sheets
+      showToast?.(
+        `Đã nhân bản "${copyName}" — đang đồng bộ lên Google Sheets...`,
+      );
+      try {
+        const remoteRes = await templateSync.createVersion(
+          cfg.webAppUrl,
+          cfg.apiKey,
+          {
+            familyId,
+            versionId,
+            name: newFamily.name,
+            matchKeywords: newFamily.matchKeywords,
+            sourceType: newVersion.sourceType,
+            changeNote: newVersion.changeNote,
+            createdBy: newVersion.createdBy,
+            createdByEmail: newVersion.createdByEmail,
+            schema: newVersion.schema,
+            setActive: true,
+          },
+        );
+        const serverFamily = {...remoteRes.family, syncStatus: 'synced'};
+        const serverVersion = {
+          ...remoteRes.version,
+          rawFile: null,
+          syncStatus: 'synced',
+        };
+        if (serverVersion.versionId !== versionId) {
+          await templateStorage.deleteVersion(versionId);
+        }
+        await Promise.all([
+          templateStorage.saveFamily(serverFamily),
+          templateStorage.saveVersion(serverVersion),
+        ]);
+        setFamilies((prev) =>
+          prev.map((f) => (f.familyId === familyId ? serverFamily : f)),
+        );
+        setVersions((prev) => [
+          serverVersion,
+          ...prev.filter(
+            (v) =>
+              v.versionId !== versionId &&
+              v.versionId !== serverVersion.versionId,
+          ),
+        ]);
+        updateSyncConfig({lastSyncedAt: new Date().toISOString()});
+        setSyncMessage(`Đã nhân bản & đồng bộ "${copyName}" lên Google Sheets.`);
+        showToast?.(`Đã nhân bản & đồng bộ "${copyName}" lên Google Sheets.`);
+        return serverFamily;
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : 'lỗi mạng';
+        setSyncMessage(
+          `Đã nhân bản cục bộ; chưa đồng bộ được "${copyName}" lên Sheets (${msg}).`,
+        );
+        showToast?.(
+          `Đã nhân bản cục bộ; chưa đồng bộ được lên Sheets (${msg}).`,
+        );
+        return newFamily;
+      }
     },
-    [families, getVersionsForFamily, showToast, versions],
+    [
+      auth?.user?.displayName,
+      auth?.user?.email,
+      auth?.user?.username,
+      families,
+      getVersionsForFamily,
+      showToast,
+      updateSyncConfig,
+      versions,
+    ],
   );
 
   const removeFamily = useCallback(
     async (familyId) => {
+      if (!auth?.isAdmin || !auth?.token) {
+        showToast?.(
+          'Chỉ tài khoản Admin đã đăng nhập mới có quyền xóa mẫu biên bản.',
+        );
+        return false;
+      }
       if (familiesRef.current.length <= 1) {
         showToast?.('Cần giữ lại ít nhất 1 mẫu biên bản.');
         return false;
@@ -438,7 +521,12 @@ export function useTemplateManager(showToast) {
       const cfg = syncConfigRef.current;
       if (cfg.webAppUrl?.trim()) {
         try {
-          await templateSync.deleteFamily(cfg.webAppUrl, cfg.apiKey, familyId);
+          await templateSync.deleteFamily(
+            cfg.webAppUrl,
+            cfg.apiKey,
+            familyId,
+            auth.token,
+          );
           updateSyncConfig({lastSyncedAt: new Date().toISOString()});
           setSyncMessage(`Đã xóa mẫu "${target.name}" trên cả Google Sheets.`);
         } catch (error) {
@@ -451,7 +539,14 @@ export function useTemplateManager(showToast) {
       }
       return true;
     },
-    [selectedFamilyId, showToast, storageMode, updateSyncConfig],
+    [
+      auth?.isAdmin,
+      auth?.token,
+      selectedFamilyId,
+      showToast,
+      storageMode,
+      updateSyncConfig,
+    ],
   );
 
   // Flow 2: Save manual edit or uploaded Excel as immutable v(N+1)
@@ -463,6 +558,7 @@ export function useTemplateManager(showToast) {
       schema,
       changeNote,
       createdBy,
+      createdByEmail,
       sourceType = 'manual_edit',
       rawFile = null,
     }) => {
@@ -499,11 +595,21 @@ export function useTemplateManager(showToast) {
         Number(target.latestVersion) || 0,
       );
       const nextVersion = maxVer + 1;
-      const versionId = `${familyId}_v${nextVersion}`;
+      const versionId = generateTemplateVersionId();
       const nowIso = new Date().toISOString();
       const cfg = syncConfigRef.current;
       const hasRemote = Boolean(cfg.webAppUrl?.trim());
       const initialStatus = hasRemote ? 'pending' : 'local';
+      const resolvedAuthor = String(
+        createdBy ||
+          auth?.user?.displayName ||
+          auth?.user?.username ||
+          cfg.defaultAuthor ||
+          'Admin',
+      ).trim();
+      const resolvedEmail = String(
+        createdByEmail || auth?.user?.email || '',
+      ).trim();
 
       const optimisticVersion = {
         versionId,
@@ -511,7 +617,8 @@ export function useTemplateManager(showToast) {
         version: nextVersion,
         sourceType,
         changeNote: trimmedNote,
-        createdBy: String(createdBy || cfg.defaultAuthor || 'Admin').trim(),
+        createdBy: resolvedAuthor,
+        createdByEmail: resolvedEmail,
         createdAt: nowIso,
         schema: cloneSchema(schema),
         rawFileUrl: '',
@@ -563,11 +670,13 @@ export function useTemplateManager(showToast) {
             cfg.apiKey,
             {
               familyId,
+              versionId,
               name: optimisticFamily.name,
               matchKeywords: optimisticFamily.matchKeywords,
               sourceType,
               changeNote: trimmedNote,
               createdBy: optimisticVersion.createdBy,
+              createdByEmail: optimisticVersion.createdByEmail,
               schema: optimisticVersion.schema,
               setActive: true,
               rawFile,
@@ -795,11 +904,13 @@ export function useTemplateManager(showToast) {
           if (!fam) continue;
           await templateSync.createVersion(cfg.webAppUrl, cfg.apiKey, {
             familyId: fam.familyId,
+            versionId: pv.versionId,
             name: fam.name,
             matchKeywords: fam.matchKeywords,
             sourceType: pv.sourceType,
             changeNote: pv.changeNote,
             createdBy: pv.createdBy,
+            createdByEmail: pv.createdByEmail || '',
             schema: pv.schema,
             setActive: fam.activeVersionId === pv.versionId,
             rawFile: pv.rawFile,

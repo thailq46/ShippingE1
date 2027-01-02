@@ -43,7 +43,7 @@ export default function App() {
   const sidebar = useSidebar();
   const notification = useNotification();
   const auth = useAuth(notification.showToast);
-  const templateManager = useTemplateManager(notification.showToast);
+  const templateManager = useTemplateManager(notification.showToast, auth);
   const store = useDeliveryStore(notification.showToast, templateManager);
   const orderPackingStore = useOrderPackingStore(notification.showToast, auth);
 
@@ -223,6 +223,8 @@ export default function App() {
       <TemplateModal
         open={templateModalOpen}
         manager={templateManager}
+        isAdmin={Boolean(auth.isAdmin)}
+        currentUser={auth.user}
         onClose={() => setTemplateModalOpen(false)}
         onPreviewApplied={(familyId) => {
           store.setForwarderFilter(familyId);

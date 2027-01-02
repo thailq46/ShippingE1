@@ -1,7 +1,5 @@
 import {
   AlertTriangle,
-  ArrowDown,
-  ArrowUp,
   CheckCircle2,
   Cloud,
   Copy,
@@ -11,6 +9,7 @@ import {
   Eye,
   EyeOff,
   FileSpreadsheet,
+  GripVertical,
   History,
   Loader2,
   Plus,
@@ -22,12 +21,21 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import {useEffect, useMemo, useRef, useState} from 'react';
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
   DATA_FIELD_OPTIONS,
   cloneSchema,
   rebuildQuantityCells,
 } from '../../data/defaultTemplates';
+import {
+  computeAutoScrollDelta,
+  computeDropIndex,
+  computeKeyboardTargetIndex,
+  computeSiblingShifts,
+  reorderArray,
+  shouldStartDrag,
+  syncRowIds,
+} from '../../utils/columnReorder';
 import {useConfirm} from '../common/ConfirmDialog';
 import {Modal} from '../common/Modal';
 import {Select} from '../common/Select';
@@ -51,7 +59,14 @@ function syncStatusMeta(status) {
   return {className: 'local', label: 'Lưu cục bộ'};
 }
 
-export function TemplateModal({open, manager, onClose, onPreviewApplied}) {
+export function TemplateModal({
+  open,
+  manager,
+  isAdmin = false,
+  currentUser = null,
+  onClose,
+  onPreviewApplied,
+}) {
   const confirm = useConfirm();
   const {
     storageMode,
@@ -89,15 +104,71 @@ export function TemplateModal({open, manager, onClose, onPreviewApplied}) {
   const [isParsingExcel, setIsParsingExcel] = useState(false);
   const [validationError, setValidationError] = useState('');
   const [changeNote, setChangeNote] = useState('');
-  const [author, setAuthor] = useState(
-    syncConfig.defaultAuthor || 'Lê Quang Thái',
-  );
+  const resolvedDefaultAuthor =
+    currentUser?.displayName ||
+    currentUser?.username ||
+    syncConfig.defaultAuthor ||
+    '';
+  const [author, setAuthor] = useState(resolvedDefaultAuthor);
   const [isDragOver, setIsDragOver] = useState(false);
   const [showApiKey, setShowApiKey] = useState(false);
   const [importMode, setImportMode] = useState('merge'); // 'merge' | 'replace'
   const [isSaving, setIsSaving] = useState(false);
   const excelInputRef = useRef(null);
   const jsonInputRef = useRef(null);
+  const scrollBodyRef = useRef(null);
+  const colTbodyRef = useRef(null);
+  const colRowIdSeqRef = useRef(0);
+  const nextColRowId = useCallback(() => {
+    colRowIdSeqRef.current += 1;
+    return `tm-col-row-${colRowIdSeqRef.current}`;
+  }, []);
+  const [colRowIds, setColRowIds] = useState([]);
+  const [dragState, setDragState] = useState(null); // {fromIndex, indicatorIndex, indicatorPosition}
+  const [settledIdx, setSettledIdx] = useState(null);
+  const settleTimerRef = useRef(null);
+  const dragCleanupRef = useRef(null);
+  const columnsLengthRef = useRef(0);
+
+  const flashSettledRow = useCallback((idx) => {
+    if (settleTimerRef.current !== null) {
+      window.clearTimeout(settleTimerRef.current);
+      settleTimerRef.current = null;
+    }
+    setSettledIdx(idx);
+    settleTimerRef.current = window.setTimeout(() => {
+      settleTimerRef.current = null;
+      setSettledIdx(null);
+    }, 520);
+  }, []);
+
+  useEffect(() => {
+    columnsLengthRef.current = draftSchema?.columns?.length || 0;
+    setColRowIds((prev) =>
+      syncRowIds(prev, draftSchema?.columns?.length || 0, nextColRowId),
+    );
+  }, [draftSchema?.columns?.length, nextColRowId]);
+
+  useEffect(() => {
+    if (!open || activeTab !== 'editor') {
+      dragCleanupRef.current?.();
+      if (settleTimerRef.current !== null) {
+        window.clearTimeout(settleTimerRef.current);
+        settleTimerRef.current = null;
+      }
+      setSettledIdx(null);
+    }
+  }, [open, activeTab]);
+
+  useEffect(() => {
+    return () => {
+      dragCleanupRef.current?.();
+      if (settleTimerRef.current !== null) {
+        window.clearTimeout(settleTimerRef.current);
+        settleTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const familyVersions = useMemo(
     () => (selectedFamily ? getVersionsForFamily(selectedFamily.familyId) : []),
@@ -119,15 +190,25 @@ export function TemplateModal({open, manager, onClose, onPreviewApplied}) {
     if (!open || !selectedFamily || !activeVersionObj) return;
     setDraftName(selectedFamily.name);
     setDraftKeywords((selectedFamily.matchKeywords || []).join(', '));
-    setDraftSchema(cloneSchema(activeVersionObj.schema));
+    const cloned = cloneSchema(activeVersionObj.schema);
+    setDraftSchema(cloned);
+    setColRowIds(
+      Array.from({length: cloned?.columns?.length || 0}, () => nextColRowId()),
+    );
     setDraftRawFile(null);
     setDraftSourceType('manual_edit');
     setParserWarnings([]);
     setParserStatus(null);
     setValidationError('');
     setChangeNote('');
-    setAuthor(syncConfig.defaultAuthor || 'Lê Quang Thái');
-  }, [open, selectedFamilyId, activeVersionObj?.versionId]); // eslint-disable-line react-hooks/exhaustive-deps
+    setAuthor(resolvedDefaultAuthor);
+  }, [open, selectedFamilyId, activeVersionObj?.versionId, resolvedDefaultAuthor]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!isAdmin && activeTab === 'sync') {
+      setActiveTab('editor');
+    }
+  }, [isAdmin, activeTab]);
 
   const filteredFamilies = useMemo(() => {
     const kw = searchTerm.trim().toLowerCase();
@@ -201,19 +282,231 @@ export function TemplateModal({open, manager, onClose, onPreviewApplied}) {
     });
   };
 
-  const moveColumn = (index, direction) => {
+  const reorderColumn = useCallback((fromIndex, toIndex) => {
+    if (fromIndex === toIndex) return;
     setDraftSchema((prev) => {
-      if (!prev) return prev;
-      const target = index + direction;
-      if (target < 0 || target >= prev.columns.length) return prev;
-      const next = [...prev.columns];
-      const [item] = next.splice(index, 1);
-      next.splice(target, 0, item);
-      return {...prev, columns: next};
+      if (!prev || !Array.isArray(prev.columns)) return prev;
+      const nextColumns = reorderArray(prev.columns, fromIndex, toIndex);
+      if (nextColumns === prev.columns) return prev;
+      return {
+        ...prev,
+        columns: nextColumns,
+        quantityCells: rebuildQuantityCells(
+          nextColumns,
+          Boolean(prev.showWeightColumn),
+        ),
+      };
     });
-  };
+    setColRowIds((prev) => reorderArray(prev, fromIndex, toIndex));
+  }, []);
+
+  const handleColDragStart = useCallback(
+    (e, fromIndex) => {
+      if (columnsLengthRef.current <= 1) return;
+      // Ignore secondary/right mouse buttons
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+
+      dragCleanupRef.current?.();
+
+      const startY = e.clientY;
+      const pointerId = e.pointerId;
+      const scrollEl = scrollBodyRef.current;
+      const tbodyEl = colTbodyRef.current;
+      const startScrollTop = scrollEl ? scrollEl.scrollTop : 0;
+      const rowNodes = tbodyEl
+        ? Array.from(tbodyEl.querySelectorAll('tr[data-col-idx]'))
+        : [];
+      const draggedRow = rowNodes[fromIndex] || null;
+
+      // Snapshot immutable base geometry at drag start (in scroll-content coordinates)
+      // so sibling translateY transforms never cause feedback flicker.
+      const baseRects = rowNodes.map((tr) => {
+        const r = tr.getBoundingClientRect();
+        return {
+          top: r.top + startScrollTop,
+          bottom: r.bottom + startScrollTop,
+          height: r.height,
+        };
+      });
+      const draggedHeight = baseRects[fromIndex]?.height || 0;
+
+      const meta = {
+        active: false,
+        fromIndex,
+        pointerId,
+        startY,
+        currentY: startY,
+        startScrollTop,
+        targetIndex: fromIndex,
+        indicatorIndex: null,
+        indicatorPosition: null,
+        rafId: null,
+      };
+
+      const applySiblingTransforms = (targetIdx) => {
+        const shifts = computeSiblingShifts(
+          rowNodes.length,
+          meta.fromIndex,
+          targetIdx,
+          draggedHeight,
+        );
+        for (let i = 0; i < rowNodes.length; i += 1) {
+          if (i === meta.fromIndex) continue;
+          const dy = shifts[i];
+          rowNodes[i].style.transform =
+            dy !== 0 ? `translate3d(0, ${dy}px, 0)` : '';
+        }
+      };
+
+      const updateDropPosition = () => {
+        if (baseRects.length === 0) return;
+        const currentScrollTop = scrollEl ? scrollEl.scrollTop : 0;
+        const pointerYInScroll = meta.currentY + currentScrollTop;
+        const drop = computeDropIndex(
+          baseRects,
+          pointerYInScroll,
+          meta.fromIndex,
+        );
+        if (
+          drop.targetIndex !== meta.targetIndex ||
+          drop.indicatorIndex !== meta.indicatorIndex ||
+          drop.indicatorPosition !== meta.indicatorPosition
+        ) {
+          meta.targetIndex = drop.targetIndex;
+          meta.indicatorIndex = drop.indicatorIndex;
+          meta.indicatorPosition = drop.indicatorPosition;
+          applySiblingTransforms(drop.targetIndex);
+          setDragState({
+            fromIndex: meta.fromIndex,
+            indicatorIndex: drop.indicatorIndex,
+            indicatorPosition: drop.indicatorPosition,
+          });
+        }
+      };
+
+      const applyDraggedTransform = () => {
+        if (!draggedRow || !meta.active) return;
+        const scrollDelta = scrollEl ? scrollEl.scrollTop - meta.startScrollTop : 0;
+        const offsetY = meta.currentY - meta.startY + scrollDelta;
+        draggedRow.style.transform = `translate3d(0, ${offsetY}px, 0) scale(1.012)`;
+      };
+
+      const autoScrollTick = () => {
+        if (!meta.active) return;
+        if (scrollEl) {
+          const delta = computeAutoScrollDelta(
+            scrollEl.getBoundingClientRect(),
+            meta.currentY,
+          );
+          if (delta !== 0) {
+            const before = scrollEl.scrollTop;
+            scrollEl.scrollTop += delta;
+            if (scrollEl.scrollTop !== before) {
+              applyDraggedTransform();
+              updateDropPosition();
+            }
+          }
+        }
+        meta.rafId = window.requestAnimationFrame(autoScrollTick);
+      };
+
+      const cleanup = () => {
+        if (meta.rafId !== null) {
+          window.cancelAnimationFrame(meta.rafId);
+          meta.rafId = null;
+        }
+        for (const tr of rowNodes) {
+          tr.style.transform = '';
+        }
+        document.body.classList.remove('tm-is-dragging');
+        window.removeEventListener('pointermove', onPointerMove);
+        window.removeEventListener('pointerup', onPointerUp);
+        window.removeEventListener('pointercancel', onPointerCancel);
+        window.removeEventListener('keydown', onKeyDown, true);
+        if (dragCleanupRef.current === cleanup) {
+          dragCleanupRef.current = null;
+        }
+        setDragState(null);
+      };
+
+      const onPointerMove = (moveEvent) => {
+        if (moveEvent.pointerId !== meta.pointerId) return;
+        meta.currentY = moveEvent.clientY;
+        if (!meta.active) {
+          if (!shouldStartDrag(meta.startY, meta.currentY)) return;
+          meta.active = true;
+          setSettledIdx(null);
+          document.body.classList.add('tm-is-dragging');
+          setDragState({
+            fromIndex: meta.fromIndex,
+            indicatorIndex: null,
+            indicatorPosition: null,
+          });
+          applyDraggedTransform();
+          meta.rafId = window.requestAnimationFrame(autoScrollTick);
+        }
+        moveEvent.preventDefault();
+        applyDraggedTransform();
+        updateDropPosition();
+      };
+
+      const onPointerUp = (upEvent) => {
+        if (upEvent.pointerId !== meta.pointerId) return;
+        const shouldCommit =
+          meta.active && meta.targetIndex !== meta.fromIndex;
+        const nextTarget = meta.targetIndex;
+        cleanup();
+        if (shouldCommit) {
+          reorderColumn(meta.fromIndex, nextTarget);
+          flashSettledRow(nextTarget);
+        }
+      };
+
+      const onPointerCancel = (cancelEvent) => {
+        if (cancelEvent.pointerId !== meta.pointerId) return;
+        cleanup();
+      };
+
+      const onKeyDown = (keyEvent) => {
+        if (keyEvent.key === 'Escape') {
+          keyEvent.preventDefault();
+          keyEvent.stopImmediatePropagation();
+          cleanup();
+        }
+      };
+
+      dragCleanupRef.current = cleanup;
+      window.addEventListener('pointermove', onPointerMove, {passive: false});
+      window.addEventListener('pointerup', onPointerUp);
+      window.addEventListener('pointercancel', onPointerCancel);
+      window.addEventListener('keydown', onKeyDown, true);
+    },
+    [flashSettledRow, reorderColumn],
+  );
+
+  const handleColHandleKeyDown = useCallback(
+    (e, idx) => {
+      const nextIdx = computeKeyboardTargetIndex(
+        idx,
+        e.key,
+        columnsLengthRef.current,
+      );
+      if (nextIdx === null) return;
+      e.preventDefault();
+      reorderColumn(idx, nextIdx);
+      flashSettledRow(nextIdx);
+      window.requestAnimationFrame(() => {
+        const nextHandle = colTbodyRef.current?.querySelector(
+          `button.tm-drag-handle[data-col-idx="${nextIdx}"]`,
+        );
+        nextHandle?.focus();
+      });
+    },
+    [flashSettledRow, reorderColumn],
+  );
 
   const removeColumn = (index) => {
+    dragCleanupRef.current?.();
     setDraftSchema((prev) => {
       if (!prev || prev.columns.length <= 1) return prev;
       const nextColumns = prev.columns.filter((_, idx) => idx !== index);
@@ -226,9 +519,11 @@ export function TemplateModal({open, manager, onClose, onPreviewApplied}) {
         ),
       };
     });
+    setColRowIds((prev) => prev.filter((_, idx) => idx !== index));
   };
 
   const addColumn = () => {
+    dragCleanupRef.current?.();
     setDraftSchema((prev) => {
       if (!prev) return prev;
       const nextColumns = [
@@ -244,6 +539,7 @@ export function TemplateModal({open, manager, onClose, onPreviewApplied}) {
         ),
       };
     });
+    setColRowIds((prev) => [...prev, nextColRowId()]);
   };
 
   const distributeWidthsEvenly = () => {
@@ -280,6 +576,12 @@ export function TemplateModal({open, manager, onClose, onPreviewApplied}) {
     try {
       const parsed = await parseExcelTemplate(file);
       setDraftSchema(parsed.draftSchema);
+      setColRowIds(
+        Array.from(
+          {length: parsed.draftSchema?.columns?.length || 0},
+          () => nextColRowId(),
+        ),
+      );
       setDraftRawFile(parsed.rawFile);
       setDraftSourceType('uploaded_xlsx');
       setParserWarnings(parsed.warnings || []);
@@ -318,6 +620,7 @@ export function TemplateModal({open, manager, onClose, onPreviewApplied}) {
         },
         changeNote,
         createdBy: author,
+        createdByEmail: currentUser?.email || '',
         sourceType: draftSourceType,
         rawFile: draftRawFile,
       });
@@ -464,7 +767,7 @@ export function TemplateModal({open, manager, onClose, onPreviewApplied}) {
                       <Copy size={11} />
                       Nhân bản
                     </button>
-                    {families.length > 1 && (
+                    {isAdmin && families.length > 1 && (
                       <button
                         type="button"
                         className="tm-mini-action danger"
@@ -543,23 +846,25 @@ export function TemplateModal({open, manager, onClose, onPreviewApplied}) {
                     <History size={15} />
                     Lịch sử phiên bản ({familyVersions.length})
                   </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={activeTab === 'sync'}
-                    className={`tm-tab${activeTab === 'sync' ? ' active' : ''}`}
-                    onClick={() => setActiveTab('sync')}
-                  >
-                    <Cloud size={15} />
-                    Đồng bộ Google Sheets &amp; Sao lưu
-                  </button>
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={activeTab === 'sync'}
+                      className={`tm-tab${activeTab === 'sync' ? ' active' : ''}`}
+                      onClick={() => setActiveTab('sync')}
+                    >
+                      <Cloud size={15} />
+                      Đồng bộ Google Sheets &amp; Sao lưu
+                    </button>
+                  )}
                 </div>
               </div>
 
               {/* ---------- TAB 1: EDITOR ---------- */}
               {activeTab === 'editor' && draftSchema && (
                 <>
-                  <div className="tm-scroll-body">
+                  <div className="tm-scroll-body" ref={scrollBodyRef}>
                     <input
                       ref={excelInputRef}
                       type="file"
@@ -865,8 +1170,8 @@ export function TemplateModal({open, manager, onClose, onPreviewApplied}) {
                         <div>
                           <h5>Nhóm 2 — Cấu trúc cột bảng hàng hóa</h5>
                           <p>
-                            Đổi thứ tự, tiêu đề (Enter xuống dòng), trường map
-                            dữ liệu và độ rộng (%).
+                            Kéo thả biểu tượng <GripVertical size={12} style={{verticalAlign: '-2px'}} /> để đổi thứ tự cột (hoặc bấm phím ↑/↓).
+                            Chỉnh tiêu đề (Enter xuống dòng), trường map dữ liệu và độ rộng (%).
                           </p>
                         </div>
                         <span
@@ -921,87 +1226,119 @@ export function TemplateModal({open, manager, onClose, onPreviewApplied}) {
                               </th>
                             </tr>
                           </thead>
-                          <tbody>
-                            {draftSchema.columns.map((col, idx) => (
-                              <tr key={`${col.key}-${idx}`}>
-                                <td>
-                                  <div className="tm-order-btns">
-                                    <button
-                                      type="button"
-                                      className="tm-order-btn"
-                                      title="Đẩy lên"
-                                      disabled={idx === 0}
-                                      onClick={() => moveColumn(idx, -1)}
-                                    >
-                                      <ArrowUp size={13} />
-                                    </button>
-                                    <button
-                                      type="button"
-                                      className="tm-order-btn"
-                                      title="Đẩy xuống"
-                                      disabled={
-                                        idx === draftSchema.columns.length - 1
+                          <tbody
+                            ref={colTbodyRef}
+                            className={dragState ? 'tm-col-tbody-dragging' : ''}
+                          >
+                            {draftSchema.columns.map((col, idx) => {
+                              const isDraggingRow =
+                                dragState?.fromIndex === idx;
+                              const isDropBefore =
+                                dragState?.indicatorIndex === idx &&
+                                dragState?.indicatorPosition === 'before';
+                              const isDropAfter =
+                                dragState?.indicatorIndex === idx &&
+                                dragState?.indicatorPosition === 'after';
+                              const isSettledRow =
+                                !dragState && settledIdx === idx;
+                              const rowClass = [
+                                isDraggingRow ? 'tm-col-row-dragging' : '',
+                                isDropBefore ? 'tm-col-drop-before' : '',
+                                isDropAfter ? 'tm-col-drop-after' : '',
+                                isSettledRow ? 'tm-col-row-settled' : '',
+                              ]
+                                .filter(Boolean)
+                                .join(' ');
+
+                              return (
+                                <tr
+                                  key={colRowIds[idx] || `tm-col-fb-${idx}`}
+                                  data-col-idx={idx}
+                                  className={rowClass || undefined}
+                                >
+                                  <td>
+                                    <div className="tm-drag-cell">
+                                      <button
+                                        type="button"
+                                        className="tm-drag-handle"
+                                        data-col-idx={idx}
+                                        disabled={draftSchema.columns.length <= 1}
+                                        title={
+                                          draftSchema.columns.length <= 1
+                                            ? 'Cần ít nhất 2 cột để đổi thứ tự'
+                                            : 'Kéo thả để đổi thứ tự cột (hoặc dùng phím ↑/↓/Home/End)'
+                                        }
+                                        aria-label={`Kéo thả sắp xếp cột ${idx + 1}: ${col.label || col.key}`}
+                                        aria-grabbed={isDraggingRow}
+                                        onPointerDown={(e) =>
+                                          handleColDragStart(e, idx)
+                                        }
+                                        onKeyDown={(e) =>
+                                          handleColHandleKeyDown(e, idx)
+                                        }
+                                      >
+                                        <GripVertical size={15} />
+                                      </button>
+                                      <span className="tm-col-index">
+                                        {idx + 1}
+                                      </span>
+                                    </div>
+                                  </td>
+                                  <td>
+                                    <textarea
+                                      className="tm-col-textarea"
+                                      rows={1}
+                                      value={col.label}
+                                      onChange={(e) =>
+                                        updateColumn(idx, {
+                                          label: e.target.value,
+                                        })
                                       }
-                                      onClick={() => moveColumn(idx, 1)}
+                                    />
+                                  </td>
+                                  <td>
+                                    <Select
+                                      size="compact"
+                                      value={col.key}
+                                      options={DATA_FIELD_OPTIONS}
+                                      searchable
+                                      searchPlaceholder="Tìm trường dữ liệu..."
+                                      ariaLabel="Trường map dữ liệu"
+                                      menuMinWidth={268}
+                                      onChange={(val) =>
+                                        updateColumn(idx, {key: val})
+                                      }
+                                    />
+                                  </td>
+                                  <td style={{textAlign: 'right'}}>
+                                    <input
+                                      type="number"
+                                      min={1}
+                                      max={100}
+                                      step={1}
+                                      className="tm-col-input tm-col-width-input"
+                                      value={col.width}
+                                      onChange={(e) =>
+                                        updateColumn(idx, {
+                                          width: Number(e.target.value) || 0,
+                                        })
+                                      }
+                                    />
+                                  </td>
+                                  <td style={{textAlign: 'center'}}>
+                                    <button
+                                      type="button"
+                                      className="tm-order-btn danger"
+                                      title="Xóa cột"
+                                      disabled={draftSchema.columns.length <= 1}
+                                      onClick={() => removeColumn(idx)}
                                     >
-                                      <ArrowDown size={13} />
+                                      <Trash2 size={13} />
                                     </button>
-                                  </div>
-                                </td>
-                                <td>
-                                  <textarea
-                                    className="tm-col-textarea"
-                                    rows={1}
-                                    value={col.label}
-                                    onChange={(e) =>
-                                      updateColumn(idx, {
-                                        label: e.target.value,
-                                      })
-                                    }
-                                  />
-                                </td>
-                                <td>
-                                  <Select
-                                    size="compact"
-                                    value={col.key}
-                                    options={DATA_FIELD_OPTIONS}
-                                    searchable
-                                    searchPlaceholder="Tìm trường dữ liệu..."
-                                    ariaLabel="Trường map dữ liệu"
-                                    menuMinWidth={268}
-                                    onChange={(val) =>
-                                      updateColumn(idx, {key: val})
-                                    }
-                                  />
-                                </td>
-                                <td style={{textAlign: 'right'}}>
-                                  <input
-                                    type="number"
-                                    min={1}
-                                    max={100}
-                                    step={1}
-                                    className="tm-col-input tm-col-width-input"
-                                    value={col.width}
-                                    onChange={(e) =>
-                                      updateColumn(idx, {
-                                        width: Number(e.target.value) || 0,
-                                      })
-                                    }
-                                  />
-                                </td>
-                                <td style={{textAlign: 'center'}}>
-                                  <button
-                                    type="button"
-                                    className="tm-order-btn danger"
-                                    title="Xóa cột"
-                                    disabled={draftSchema.columns.length <= 1}
-                                    onClick={() => removeColumn(idx)}
-                                  >
-                                    <Trash2 size={13} />
-                                  </button>
-                                </td>
-                              </tr>
-                            ))}
+                                  </td>
+                                </tr>
+                              );
+                            })}
                           </tbody>
                         </table>
                       </div>
@@ -1125,7 +1462,12 @@ export function TemplateModal({open, manager, onClose, onPreviewApplied}) {
                             <span>
                               Thời gian: {formatDateTime(ver.createdAt)}
                             </span>
-                            <span>Người tạo: {ver.createdBy}</span>
+                            <span>
+                              Người tạo: {ver.createdBy}
+                              {ver.createdByEmail
+                                ? ` (${ver.createdByEmail})`
+                                : ''}
+                            </span>
                             <span>
                               Số cột: {ver.schema?.columns?.length || 0} cột
                             </span>
@@ -1151,8 +1493,8 @@ export function TemplateModal({open, manager, onClose, onPreviewApplied}) {
                 </div>
               )}
 
-              {/* ---------- TAB 3: SYNC & BACKUP ---------- */}
-              {activeTab === 'sync' && (
+              {/* ---------- TAB 3: SYNC & BACKUP (Admin only) ---------- */}
+              {isAdmin && activeTab === 'sync' && (
                 <div className="tm-scroll-body">
                   <div className="tm-section">
                     <div className="tm-section-head">

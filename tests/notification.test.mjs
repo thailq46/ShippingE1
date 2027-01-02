@@ -336,7 +336,7 @@ test('Old Toast is completely replaced across main.jsx, App.jsx, global.css, and
   // Verify every screen/hook wired in App.jsx receives notification.showToast
   assert.match(appSrc, /useNotification\(\)/);
   assert.match(appSrc, /useAuth\(notification\.showToast\)/);
-  assert.match(appSrc, /useTemplateManager\(notification\.showToast\)/);
+  assert.match(appSrc, /useTemplateManager\(notification\.showToast(?:,\s*auth)?\)/);
   assert.match(appSrc, /useDeliveryStore\(notification\.showToast,\s*templateManager\)/);
   assert.match(appSrc, /useOrderPackingStore\(notification\.showToast,\s*auth\)/);
   assert.match(appSrc, /<OrderPackingPage[\s\S]*?showToast=\{notification\.showToast\}/);
