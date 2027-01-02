@@ -1813,7 +1813,7 @@ export async function exportOrderPackingWorkbook({
   fileName,
 }) {
   const wb = new ExcelJS.Workbook();
-  wb.creator = 'DeliveryHub — Order Packing';
+  wb.creator = 'SHIPPING G-E1 WH — Order Packing';
   wb.created = new Date();
 
   // ---------------- 1. Sheet A1 ----------------

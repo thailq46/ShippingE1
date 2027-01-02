@@ -604,7 +604,7 @@ export function DeliveryPage({
       for (const group of groups) {
         const usedNames = new Set();
         const workbook = new ExcelJS.Workbook();
-        workbook.creator = 'DeliveryHub';
+        workbook.creator = 'SHIPPING G-E1 WH';
         workbook.created = new Date();
 
         for (const trip of group.trips) {

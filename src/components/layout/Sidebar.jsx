@@ -77,7 +77,7 @@ export function Sidebar({
               <FileText size={19} strokeWidth={2.2} />
             </div>
             <div className="sidebar-brand-text">
-              <span className="sidebar-brand-name">DeliveryHub</span>
+              <span className="sidebar-brand-name">SHIPPING G-E1 WH</span>
               <span className="sidebar-brand-sub">Fushan Technology VN</span>
             </div>
           </a>

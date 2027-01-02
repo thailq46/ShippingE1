@@ -643,7 +643,7 @@ export async function exportTripPaperToXlsx(
   }
 
   const workbook = new ExcelJS.Workbook();
-  workbook.creator = 'DeliveryHub';
+  workbook.creator = 'SHIPPING G-E1 WH';
   workbook.created = new Date();
   const sheetName = getUniqueWorksheetName(trip.sheetTab || 'BBGH', new Set());
   appendTripWorksheet(

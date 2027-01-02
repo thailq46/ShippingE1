@@ -40,7 +40,11 @@ let _openSsMemo = {};
 
 function getScriptCacheSafe() {
   try {
-    if (typeof CacheService !== 'undefined' && CacheService && typeof CacheService.getScriptCache === 'function') {
+    if (
+      typeof CacheService !== 'undefined' &&
+      CacheService &&
+      typeof CacheService.getScriptCache === 'function'
+    ) {
       return CacheService.getScriptCache();
     }
   } catch (err) {
@@ -145,7 +149,9 @@ function writeContiguousCells(sheet, rowNum, colValueMap) {
   const segments = buildContiguousColSegments(colValueMap);
   for (let i = 0; i < segments.length; i++) {
     const seg = segments[i];
-    sheet.getRange(rowNum, seg.startCol, 1, seg.values.length).setValues([seg.values]);
+    sheet
+      .getRange(rowNum, seg.startCol, 1, seg.values.length)
+      .setValues([seg.values]);
   }
   return segments.length;
 }
@@ -259,7 +265,9 @@ function normalizeColumnMapping(input) {
 }
 
 function buildMappingConfigKey(modelKey) {
-  const mk = cleanCellText(modelKey).toUpperCase().replace(/[^A-Z0-9_]+/g, '');
+  const mk = cleanCellText(modelKey)
+    .toUpperCase()
+    .replace(/[^A-Z0-9_]+/g, '');
   return mk ? MAPPING_CONFIG_KEY + ':' + mk : MAPPING_CONFIG_KEY + ':default';
 }
 
@@ -326,7 +334,9 @@ function readMappingEntryByKeys(ss, candidateKeys, preloadedMap) {
  *   4. DEFAULT_COLUMN_MAPPING trong code
  */
 function readColumnMappingFromSheet(targetSs, modelKey, registrySs) {
-  const mk = cleanCellText(modelKey).toUpperCase().replace(/[^A-Z0-9_]+/g, '');
+  const mk = cleanCellText(modelKey)
+    .toUpperCase()
+    .replace(/[^A-Z0-9_]+/g, '');
   const regSs = registrySs || null;
 
   if (regSs) {
@@ -393,12 +403,19 @@ function readColumnMappingFromSheet(targetSs, modelKey, registrySs) {
   };
 }
 
-function saveColumnMappingToSheet(targetSs, inputMapping, modelKey, registrySs) {
+function saveColumnMappingToSheet(
+  targetSs,
+  inputMapping,
+  modelKey,
+  registrySs,
+) {
   const destSs = registrySs || targetSs;
   const mapping = normalizeColumnMapping(inputMapping);
   const nowIso = new Date().toISOString();
   const jsonStr = JSON.stringify(mapping);
-  const mk = cleanCellText(modelKey).toUpperCase().replace(/[^A-Z0-9_]+/g, '');
+  const mk = cleanCellText(modelKey)
+    .toUpperCase()
+    .replace(/[^A-Z0-9_]+/g, '');
   const configKey = registrySs ? buildMappingConfigKey(mk) : MAPPING_CONFIG_KEY;
   const note = mk
     ? 'Mapping cột DC <-> Plan ship <-> PK riêng cho model ' + mk
@@ -583,7 +600,9 @@ function getScriptConfig() {
   return {
     apiKey: (props.getProperty('API_KEY') || '').trim(),
     spreadsheetId: (props.getProperty('SPREADSHEET_ID') || '').trim(),
-    registrySpreadsheetId: (props.getProperty('REGISTRY_SPREADSHEET_ID') || '').trim(),
+    registrySpreadsheetId: (
+      props.getProperty('REGISTRY_SPREADSHEET_ID') || ''
+    ).trim(),
     jwtSecret: (props.getProperty('JWT_SECRET') || '').trim(),
   };
 }
@@ -630,11 +649,17 @@ function readUsersStatusMapCached_(registrySs) {
   const rows = usersSheet.getRange(2, 1, lastRow - 1, 6).getValues();
   const map = {};
   for (let i = 0; i < rows.length; i++) {
-    const uname = String(rows[i][1] || '').trim().toLowerCase();
+    const uname = String(rows[i][1] || '')
+      .trim()
+      .toLowerCase();
     if (!uname) continue;
     map[uname] = {
-      role: String(rows[i][4] || 'user').trim().toLowerCase(),
-      status: String(rows[i][5] || 'active').trim().toLowerCase(),
+      role: String(rows[i][4] || 'user')
+        .trim()
+        .toLowerCase(),
+      status: String(rows[i][5] || 'active')
+        .trim()
+        .toLowerCase(),
     };
   }
   if (cacheKey) {
@@ -676,7 +701,9 @@ function verifyAdminJwt(token) {
     }
     // Đối chiếu trạng thái active & quyền mới nhất từ tab Users (cache 30s) để chặn ngay admin vừa bị khóa/hạ quyền
     try {
-      const uname = String(payload.username || '').trim().toLowerCase();
+      const uname = String(payload.username || '')
+        .trim()
+        .toLowerCase();
       if (uname) {
         const regSs = openRegistrySpreadsheet();
         const usersMap = readUsersStatusMapCached_(regSs);
@@ -735,14 +762,21 @@ function migrateLegacyRegistryToCentralDb() {
   const cfg = getScriptConfig();
   const regId = extractSpreadsheetIdGs(cfg.registrySpreadsheetId);
   if (!regId) {
-    throw new Error('Hãy đặt Script Property REGISTRY_SPREADSHEET_ID (ID file Google Sheets DB chung của Code.gs) trước khi chạy.');
+    throw new Error(
+      'Hãy đặt Script Property REGISTRY_SPREADSHEET_ID (ID file Google Sheets DB chung của Code.gs) trước khi chạy.',
+    );
   }
   const legacySs = cfg.spreadsheetId
     ? openSpreadsheetByIdCached(cfg.spreadsheetId)
     : SpreadsheetApp.getActiveSpreadsheet();
   const centralSs = openSpreadsheetByIdCached(regId);
   if (!legacySs || legacySs.getId() === centralSs.getId()) {
-    return { ok: true, migratedModels: 0, migratedMapping: false, message: 'Nguồn và đích trùng nhau.' };
+    return {
+      ok: true,
+      migratedModels: 0,
+      migratedMapping: false,
+      message: 'Nguồn và đích trùng nhau.',
+    };
   }
 
   // Đảm bảo tab _Models ở DB chung được tạo trống (không tự seed nhầm ID của SHIPPING[G] vào P26_CGY4)
@@ -796,7 +830,10 @@ function openTargetSpreadsheet(overrideSpreadsheetId) {
     try {
       return openSpreadsheetByIdCached(customId);
     } catch (err) {
-      throw new Error('MODEL_SPREADSHEET_ACCESS_DENIED: ' + (err && err.message ? err.message : customId));
+      throw new Error(
+        'MODEL_SPREADSHEET_ACCESS_DENIED: ' +
+          (err && err.message ? err.message : customId),
+      );
     }
   }
   return openRegistrySpreadsheet();
@@ -855,18 +892,22 @@ function ensureModelsSheet(registrySs, skipSeed) {
     // Tự seed model mặc định P26 · CGY4 khi chưa có dữ liệu (bỏ qua khi migrate để tránh ghi nhầm ID DB chung)
     if (!skipSeed) {
       const legacy = makeDefaultLegacyModelGs(registrySs);
-      sheet.getRange(2, 1, 1, header.length).setValues([[
-        legacy.modelKey,
-        legacy.project,
-        legacy.modelName,
-        legacy.spreadsheetId,
-        legacy.a1SheetName,
-        legacy.planSheetName,
-        legacy.pkSheetName,
-        legacy.status,
-        legacy.color,
-        new Date().toISOString(),
-      ]]);
+      sheet
+        .getRange(2, 1, 1, header.length)
+        .setValues([
+          [
+            legacy.modelKey,
+            legacy.project,
+            legacy.modelName,
+            legacy.spreadsheetId,
+            legacy.a1SheetName,
+            legacy.planSheetName,
+            legacy.pkSheetName,
+            legacy.status,
+            legacy.color,
+            new Date().toISOString(),
+          ],
+        ]);
     }
   }
   return sheet;
@@ -907,9 +948,15 @@ function readModelsFromRegistry(registrySs) {
       a1SheetName: cleanCellText(r[4]) || DEFAULT_A1_SHEET,
       planSheetName: cleanCellText(r[5]) || DEFAULT_PLAN_SHEET,
       pkSheetName: cleanCellText(r[6]) || DEFAULT_PK_SHEET,
-      status: cleanCellText(r[7]).toLowerCase() === 'archived' ? 'archived' : 'active',
-      color: /^#[0-9a-fA-F]{6}$/.test(cleanCellText(r[8])) ? cleanCellText(r[8]) : '#6366f1',
-      updatedAt: r[9] instanceof Date ? r[9].toISOString() : cleanCellText(r[9]),
+      status:
+        cleanCellText(r[7]).toLowerCase() === 'archived'
+          ? 'archived'
+          : 'active',
+      color: /^#[0-9a-fA-F]{6}$/.test(cleanCellText(r[8]))
+        ? cleanCellText(r[8])
+        : '#6366f1',
+      updatedAt:
+        r[9] instanceof Date ? r[9].toISOString() : cleanCellText(r[9]),
       isLegacyDefault: false,
     });
   }
@@ -922,16 +969,24 @@ function readModelsFromRegistry(registrySs) {
 
 function upsertModelInRegistry(registrySs, rawPayload) {
   const raw = rawPayload || {};
-  const mode = cleanCellText(raw.mode).toLowerCase() === 'update' ? 'update' : 'create';
+  const mode =
+    cleanCellText(raw.mode).toLowerCase() === 'update' ? 'update' : 'create';
   const originalKey = cleanCellText(raw.originalKey).toUpperCase();
   const project = cleanCellText(raw.project).toUpperCase();
   const modelName = cleanCellText(raw.modelName);
-  const spreadsheetId = extractSpreadsheetIdGs(raw.spreadsheetId || raw.spreadsheetUrl);
+  const spreadsheetId = extractSpreadsheetIdGs(
+    raw.spreadsheetId || raw.spreadsheetUrl,
+  );
   const a1SheetName = cleanCellText(raw.a1SheetName) || DEFAULT_A1_SHEET;
   const planSheetName = cleanCellText(raw.planSheetName) || DEFAULT_PLAN_SHEET;
   const pkSheetName = cleanCellText(raw.pkSheetName) || DEFAULT_PK_SHEET;
-  const color = /^#[0-9a-fA-F]{6}$/.test(cleanCellText(raw.color)) ? cleanCellText(raw.color) : '#6366f1';
-  const status = cleanCellText(raw.status).toLowerCase() === 'archived' ? 'archived' : 'active';
+  const color = /^#[0-9a-fA-F]{6}$/.test(cleanCellText(raw.color))
+    ? cleanCellText(raw.color)
+    : '#6366f1';
+  const status =
+    cleanCellText(raw.status).toLowerCase() === 'archived'
+      ? 'archived'
+      : 'active';
 
   if (!project || /^[=+\-@]/.test(project) || project.length > 24) {
     return {ok: false, error: 'INVALID_MODEL_DATA: Tên dự án không hợp lệ.'};
@@ -952,7 +1007,8 @@ function upsertModelInRegistry(registrySs, rawPayload) {
 
   const sheet = ensureModelsSheet(registrySs);
   const lastRow = sheet.getLastRow();
-  const existing = lastRow >= 2 ? sheet.getRange(2, 1, lastRow - 1, 10).getValues() : [];
+  const existing =
+    lastRow >= 2 ? sheet.getRange(2, 1, lastRow - 1, 10).getValues() : [];
   const newKey = buildModelKeyGs(project, modelName);
 
   let targetRow = -1;
@@ -967,7 +1023,14 @@ function upsertModelInRegistry(registrySs, rawPayload) {
       return {ok: false, error: 'MODEL_EXISTS: ' + project + ' · ' + modelName};
     }
     if (rId && rId === spreadsheetId) {
-      return {ok: false, error: 'MODEL_SHEET_DUPLICATE: ' + cleanCellText(existing[i][1]) + ' · ' + cleanCellText(existing[i][2])};
+      return {
+        ok: false,
+        error:
+          'MODEL_SHEET_DUPLICATE: ' +
+          cleanCellText(existing[i][1]) +
+          ' · ' +
+          cleanCellText(existing[i][2]),
+      };
     }
   }
 
@@ -1016,7 +1079,10 @@ function upsertModelInRegistry(registrySs, rawPayload) {
 
 function setModelStatusInRegistry(registrySs, modelKey, nextStatus) {
   const key = cleanCellText(modelKey).toUpperCase();
-  const status = cleanCellText(nextStatus).toLowerCase() === 'archived' ? 'archived' : 'active';
+  const status =
+    cleanCellText(nextStatus).toLowerCase() === 'archived'
+      ? 'archived'
+      : 'active';
   if (!key) return {ok: false, error: 'MODEL_NOT_FOUND'};
   const sheet = ensureModelsSheet(registrySs);
   const lastRow = sheet.getLastRow();
@@ -1051,15 +1117,28 @@ function inspectSpreadsheetById(spreadsheetIdInput) {
   } catch (err) {
     return {
       ok: false,
-      error: 'MODEL_SPREADSHEET_ACCESS_DENIED: ' + (err && err.message ? err.message : id),
+      error:
+        'MODEL_SPREADSHEET_ACCESS_DENIED: ' +
+        (err && err.message ? err.message : id),
     };
   }
   const sheetNames = targetSs.getSheets().map(function (sh) {
     return sh.getName();
   });
-  const a1 = findSheetFlexible(targetSs, DEFAULT_A1_SHEET, ['master', 'quycach']);
-  const plan = findSheetFlexible(targetSs, DEFAULT_PLAN_SHEET, ['planship', 'shippingplan', 'shipment']);
-  const pk = findSheetFlexible(targetSs, DEFAULT_PK_SHEET, ['checksheetpk', 'checksheet', 'packing']);
+  const a1 = findSheetFlexible(targetSs, DEFAULT_A1_SHEET, [
+    'master',
+    'quycach',
+  ]);
+  const plan = findSheetFlexible(targetSs, DEFAULT_PLAN_SHEET, [
+    'planship',
+    'shippingplan',
+    'shipment',
+  ]);
+  const pk = findSheetFlexible(targetSs, DEFAULT_PK_SHEET, [
+    'checksheetpk',
+    'checksheet',
+    'packing',
+  ]);
   return {
     ok: true,
     data: {
@@ -1198,11 +1277,16 @@ function resolveMappingFromAppConfigMap(regMap, mk) {
     const exact = checkKeys([MAPPING_CONFIG_KEY + ':' + mk], 'model');
     if (exact) return exact;
   }
-  return checkKeys([MAPPING_CONFIG_KEY + ':default', MAPPING_CONFIG_KEY], 'default');
+  return checkKeys(
+    [MAPPING_CONFIG_KEY + ':default', MAPPING_CONFIG_KEY],
+    'default',
+  );
 }
 
 function readColumnMappingFast(targetSs, modelKey) {
-  const mk = cleanCellText(modelKey).toUpperCase().replace(/[^A-Z0-9_]+/g, '');
+  const mk = cleanCellText(modelKey)
+    .toUpperCase()
+    .replace(/[^A-Z0-9_]+/g, '');
   const regId = getRegistrySpreadsheetId();
   if (regId) {
     const cachedRegMap = readAppConfigMapById(regId);
@@ -1211,7 +1295,11 @@ function readColumnMappingFast(targetSs, modelKey) {
       if (hit) return hit;
     }
   }
-  return readColumnMappingFromSheet(targetSs, modelKey, openRegistrySpreadsheet());
+  return readColumnMappingFromSheet(
+    targetSs,
+    modelKey,
+    openRegistrySpreadsheet(),
+  );
 }
 
 function readA1Sheet(sheet) {
@@ -1707,7 +1795,56 @@ function normalizeDnValue(raw) {
  * Tìm dòng dữ liệu thực sự cuối cùng dựa trên các cột chỉ định (bỏ qua dòng chỉ có công thức trống
  * hoặc ô chỉ chứa khoảng trắng thừa), đảm bảo dòng đang có dữ liệu tới 440 -> luôn trả 440 -> ghi dòng 441.
  */
-function findLastDataRowByCols(sheet, cols, minDataRow) {
+function detectPkInputCols(pkSheet, pkMinRow, fallbackDn, fallbackQty) {
+  let colDn = fallbackDn;
+  let colQty = fallbackQty;
+  try {
+    const scanRows = Math.min(Math.max(1, pkMinRow - 1), 10);
+    const maxCol = Math.min(Math.max(pkSheet.getLastColumn(), 18), 30);
+    const grid = pkSheet.getRange(1, 1, scanRows, maxCol).getValues();
+    let detectedDn = 0;
+    let detectedQty = 0;
+    const qtyExcludeRe =
+      /(trong|cohang|tong|cannang|carton|checklai|empty|filled|total|weight|ifuse)/;
+
+    for (let r = grid.length - 1; r >= 0; r--) {
+      const row = grid[r] || [];
+      for (let c = 0; c < row.length; c++) {
+        const nh = normHeader(row[c]);
+        if (!nh) continue;
+        if (
+          !detectedDn &&
+          (nh === 'dn' || nh === 'dnno' || nh === 'dnnumber')
+        ) {
+          detectedDn = c + 1;
+        }
+        if (
+          !detectedQty &&
+          !qtyExcludeRe.test(nh) &&
+          (nh === 'soluongpallet' ||
+            nh === 'slpallet' ||
+            nh === 'palletqty' ||
+            nh === 'qtypallet' ||
+            nh === 'soluong' ||
+            nh.indexOf('soluongpallet') !== -1 ||
+            nh.indexOf('slpallet') !== -1 ||
+            nh.indexOf('palletqty') !== -1)
+        ) {
+          detectedQty = c + 1;
+        }
+      }
+      if (detectedDn && detectedQty) break;
+    }
+    if (detectedDn >= 1) colDn = detectedDn;
+    if (detectedQty >= 1) colQty = detectedQty;
+  } catch (err) {
+    // Fallback cleanly to configured _AppConfig columns
+  }
+  return {colDn: colDn, colQty: colQty};
+}
+
+function findLastDataRowByCols(sheet, cols, minDataRow, options) {
+  const ignoreZero = Boolean(options && options.ignoreZero);
   const maxRow = sheet.getLastRow();
   if (maxRow < minDataRow) return minDataRow - 1;
   const maxCol = Math.max.apply(null, cols);
@@ -1718,6 +1855,7 @@ function findLastDataRowByCols(sheet, cols, minDataRow) {
     const row = values[i];
     for (let k = 0; k < cols.length; k++) {
       const v = row[cols[k] - 1];
+      if (ignoreZero && typeof v === 'number' && v === 0) continue;
       if (hasMeaningfulValue(v)) {
         return minDataRow + i;
       }
@@ -1782,20 +1920,33 @@ function ensureFormulasInRanges(
       if (!srcRow) continue;
 
       const src = sheet.getRange(srcRow, col, 1, 1);
+      let srcFmt = '';
+      try {
+        if (typeof src.getNumberFormat === 'function') {
+          const fmt = String(src.getNumberFormat() || '').trim();
+          if (fmt && fmt !== 'General' && fmt !== '@') srcFmt = fmt;
+        }
+      } catch (fmtErr) {
+        srcFmt = '';
+      }
       if (missingCount === count) {
-        src.copyTo(
-          sheet.getRange(startRow, col, count, 1),
-          SpreadsheetApp.CopyPasteType.PASTE_FORMULA,
-          false,
-        );
+        const dstRange = sheet.getRange(startRow, col, count, 1);
+        src.copyTo(dstRange, SpreadsheetApp.CopyPasteType.PASTE_FORMULA, false);
+        if (srcFmt && typeof dstRange.setNumberFormat === 'function') {
+          dstRange.setNumberFormat(srcFmt);
+        }
       } else {
         for (let i = 0; i < count; i++) {
           if (!existingFormulas[i][c]) {
+            const dstCell = sheet.getRange(startRow + i, col, 1, 1);
             src.copyTo(
-              sheet.getRange(startRow + i, col, 1, 1),
+              dstCell,
               SpreadsheetApp.CopyPasteType.PASTE_FORMULA,
               false,
             );
+            if (srcFmt && typeof dstCell.setNumberFormat === 'function') {
+              dstCell.setNumberFormat(srcFmt);
+            }
           }
         }
       }
@@ -2143,22 +2294,29 @@ function handleOpDoPost_(e) {
         }
       }
 
-      // 2. Ghi tiếp các dòng pallet đã chia vào Check sheet PK theo cấu hình động
+      // 2. Ghi tiếp các dòng pallet đã chia vào Check sheet PK (tự nhận diện cột DN & Số lượng Pallet theo header thực tế của từng model!)
       let pkStartRow = 0;
       let pkAppended = 0;
       if (pkSheet && pkRows.length > 0) {
         const pkMinRow = Math.max(2, parseInt(pkDest.minDataRow, 10) || 6);
-        const colPkDn = colLetterToIndex(pkDest.dn);
-        const colPkQty = colLetterToIndex(pkDest.palletQty);
+        const pkColsDetected = detectPkInputCols(
+          pkSheet,
+          pkMinRow,
+          colLetterToIndex(pkDest.dn),
+          colLetterToIndex(pkDest.palletQty),
+        );
+        const colPkDn = pkColsDetected.colDn;
+        const colPkQty = pkColsDetected.colQty;
         const pkInputCols = [colPkDn, colPkQty].filter(function (c) {
           return c >= 1;
         });
 
-        const lastPkData = findLastDataRowByCols(
-          pkSheet,
-          pkInputCols.length ? pkInputCols : [8, 15],
-          pkMinRow,
-        );
+        // Ưu tiên tìm dòng cuối có DN thực sự để KHÔNG bị nhảy qua hàng trăm dòng công thức rỗng trả 0 / #N/A!
+        const pkKeyCols =
+          colPkDn >= 1 ? [colPkDn] : pkInputCols.length ? pkInputCols : [8, 15];
+        const lastPkData = findLastDataRowByCols(pkSheet, pkKeyCols, pkMinRow, {
+          ignoreZero: true,
+        });
         const templatePkRow = lastPkData >= pkMinRow ? lastPkData : pkMinRow;
         pkStartRow = lastPkData + 1;
         pkAppended = pkRows.length;
@@ -2348,18 +2506,10 @@ function handleOpDoPost_(e) {
           pCols.sku >= 1
             ? cleanCellText(readPlanCell(pCols.sku)).toUpperCase()
             : '',
-        qty:
-          pCols.qty >= 1
-            ? toNumber(readPlanCell(pCols.qty), 0)
-            : 0,
-        dn:
-          pCols.dn >= 1
-            ? cleanCellText(readPlanCell(pCols.dn))
-            : '',
+        qty: pCols.qty >= 1 ? toNumber(readPlanCell(pCols.qty), 0) : 0,
+        dn: pCols.dn >= 1 ? cleanCellText(readPlanCell(pCols.dn)) : '',
         remark:
-          pCols.remark >= 1
-            ? cleanCellText(readPlanCell(pCols.remark))
-            : '',
+          pCols.remark >= 1 ? cleanCellText(readPlanCell(pCols.remark)) : '',
         country:
           pCols.country >= 1
             ? cleanCellText(readPlanCell(pCols.country)).toUpperCase()
@@ -2374,7 +2524,10 @@ function handleOpDoPost_(e) {
             : '',
       };
 
-      const changeParts = buildEditChangePartsGs(currentRowOnSheet, nextRowClean);
+      const changeParts = buildEditChangePartsGs(
+        currentRowOnSheet,
+        nextRowClean,
+      );
       // Optimistic Concurrency Check: nếu caller gửi snapshot lúc mở modal và không bật forceOverwrite,
       // kiểm tra xem dòng này trên Google Sheets có vừa bị người khác sửa trước đó không.
       if (!body.forceOverwrite && originalMatch && originalMatch.expected) {
@@ -2402,14 +2555,19 @@ function handleOpDoPost_(e) {
       // Gom các cột input liền kề thành ít lần setValues() nhất (tuyệt đối không chạm cột công thức!)
       const planWriteMap = {};
       if (pCols.shipDate >= 1 && nextRowClean.shipDate) {
-        planWriteMap[pCols.shipDate] = parseIsoDateForSheet(nextRowClean.shipDate);
+        planWriteMap[pCols.shipDate] = parseIsoDateForSheet(
+          nextRowClean.shipDate,
+        );
       }
       if (pCols.sku >= 1) planWriteMap[pCols.sku] = nextRowClean.sku;
       if (pCols.qty >= 1) planWriteMap[pCols.qty] = nextRowClean.qty;
-      if (pCols.dn >= 1) planWriteMap[pCols.dn] = normalizeDnValue(nextRowClean.dn);
+      if (pCols.dn >= 1)
+        planWriteMap[pCols.dn] = normalizeDnValue(nextRowClean.dn);
       if (pCols.remark >= 1) planWriteMap[pCols.remark] = mergedRemark;
-      if (pCols.country >= 1) planWriteMap[pCols.country] = nextRowClean.country;
-      if (pCols.forwarder >= 1) planWriteMap[pCols.forwarder] = nextRowClean.forwarder;
+      if (pCols.country >= 1)
+        planWriteMap[pCols.country] = nextRowClean.country;
+      if (pCols.forwarder >= 1)
+        planWriteMap[pCols.forwarder] = nextRowClean.forwarder;
       if (pCols.ncuCu >= 1) planWriteMap[pCols.ncuCu] = nextRowClean.ncuCu;
       writeContiguousCells(planSheet, targetPlanRow, planWriteMap);
       if (
@@ -2433,17 +2591,33 @@ function handleOpDoPost_(e) {
       };
       if (pkSheet) {
         const pkMinRow = Math.max(2, parseInt(pkDest.minDataRow, 10) || 6);
-        const colPkDn = colLetterToIndex(pkDest.dn);
-        const colPkQty = colLetterToIndex(pkDest.palletQty);
+        const pkColsDetected = detectPkInputCols(
+          pkSheet,
+          pkMinRow,
+          colLetterToIndex(pkDest.dn),
+          colLetterToIndex(pkDest.palletQty),
+        );
+        const colPkDn = pkColsDetected.colDn;
+        const colPkQty = pkColsDetected.colQty;
         // Detect cột SKU trên Check sheet PK (mặc định G = 7) để lọc chính xác khi 1 DN có nhiều SKU
         let colPkSku = 7;
         const pkHeaderRowIdx = Math.max(1, pkMinRow - 1);
         const pkHeaderVals = pkSheet
-          .getRange(pkHeaderRowIdx, 1, 1, Math.min(Math.max(pkSheet.getLastColumn(), 18), 30))
+          .getRange(
+            pkHeaderRowIdx,
+            1,
+            1,
+            Math.min(Math.max(pkSheet.getLastColumn(), 18), 30),
+          )
           .getValues()[0];
         for (let h = 0; h < pkHeaderVals.length; h++) {
           const nh = normHeader(pkHeaderVals[h]);
-          if (nh === 'mahang' || nh === 'sku' || nh === 'skuid' || nh === 'gpn') {
+          if (
+            nh === 'mahang' ||
+            nh === 'sku' ||
+            nh === 'skuid' ||
+            nh === 'gpn'
+          ) {
             colPkSku = h + 1;
             break;
           }
@@ -2559,7 +2733,10 @@ function handleOpDoPost_(e) {
         return jsonResponse({ok: false, error: adminAuth.error});
       }
       const a1TargetName = String(body.a1SheetName || DEFAULT_A1_SHEET).trim();
-      const a1Sheet = findSheetFlexible(ss, a1TargetName, ['master', 'quycach']);
+      const a1Sheet = findSheetFlexible(ss, a1TargetName, [
+        'master',
+        'quycach',
+      ]);
       if (!a1Sheet) {
         return jsonResponse({
           ok: false,
@@ -2572,7 +2749,7 @@ function handleOpDoPost_(e) {
         mode,
         body.originalMatch || {},
         body.rowData || {},
-        { forceOverwrite: Boolean(body.forceOverwrite) },
+        {forceOverwrite: Boolean(body.forceOverwrite)},
       );
       if (!resA1.ok) {
         const errPayload = {ok: false, error: resA1.error};
@@ -2598,7 +2775,10 @@ function handleOpDoPost_(e) {
         return jsonResponse({ok: false, error: adminAuth.error});
       }
       const a1TargetName = String(body.a1SheetName || DEFAULT_A1_SHEET).trim();
-      const a1Sheet = findSheetFlexible(ss, a1TargetName, ['master', 'quycach']);
+      const a1Sheet = findSheetFlexible(ss, a1TargetName, [
+        'master',
+        'quycach',
+      ]);
       if (!a1Sheet) {
         return jsonResponse({
           ok: false,
@@ -2701,7 +2881,12 @@ function buildEditChangePartsGs(prevRow, nextRow) {
  * Khi có thay đổi QTY / Ngày / SKU / DN / ... -> giữ nguyên Remark gốc và nối tiếp thẻ `[Sửa ...]`.
  * Khi KHÔNG thay đổi trường nào khác (chỉ sửa/xóa trực tiếp ô Remark) -> ghi Y NGUYÊN nội dung người dùng nhập/xóa.
  */
-function mergeRemarkForEditGs(existingRemark, userRemarkInput, changeParts, maxLen) {
+function mergeRemarkForEditGs(
+  existingRemark,
+  userRemarkInput,
+  changeParts,
+  maxLen,
+) {
   const limit = maxLen || 500;
   const existing = cleanCellText(existingRemark);
   const userText = cleanCellText(userRemarkInput);
@@ -2927,10 +3112,14 @@ function syncPkRowsInPlace(
 
   const writeRow = function (rowNum, item) {
     if (colPkDn >= 1) {
-      pkSheet.getRange(rowNum, colPkDn, 1, 1).setValue(normalizeDnValue(item.dn));
+      pkSheet
+        .getRange(rowNum, colPkDn, 1, 1)
+        .setValue(normalizeDnValue(item.dn));
     }
     if (colPkQty >= 1) {
-      pkSheet.getRange(rowNum, colPkQty, 1, 1).setValue(Number(item.palletQty) || 0);
+      pkSheet
+        .getRange(rowNum, colPkQty, 1, 1)
+        .setValue(Number(item.palletQty) || 0);
     }
   };
 
@@ -3164,7 +3353,11 @@ function findA1RowBySku(sheet, layout, matchObj) {
 
 function renumberA1TT(sheet, layout) {
   if (layout.tt < 1) return;
-  const lastSkuRow = findLastDataRowByCols(sheet, [layout.sku], layout.minDataRow);
+  const lastSkuRow = findLastDataRowByCols(
+    sheet,
+    [layout.sku],
+    layout.minDataRow,
+  );
   if (lastSkuRow < layout.minDataRow) return;
   const count = lastSkuRow - layout.minDataRow + 1;
   const skuVals = sheet
@@ -3185,12 +3378,20 @@ function renumberA1TT(sheet, layout) {
 function sanitizeA1Payload(raw) {
   const sku = cleanCellText(raw && raw.sku).toUpperCase();
   const model = cleanCellText(raw && raw.model).toUpperCase();
-  const ct = Number(String(raw && raw.ct != null ? raw.ct : '').replace(/[\s\u00A0,]+/g, ''));
+  const ct = Number(
+    String(raw && raw.ct != null ? raw.ct : '').replace(/[\s\u00A0,]+/g, ''),
+  );
   const boxPerLayer = Number(
-    String(raw && raw.boxPerLayer != null ? raw.boxPerLayer : '').replace(/[\s\u00A0,]+/g, ''),
+    String(raw && raw.boxPerLayer != null ? raw.boxPerLayer : '').replace(
+      /[\s\u00A0,]+/g,
+      '',
+    ),
   );
   const layerPerPallet = Number(
-    String(raw && raw.layerPerPallet != null ? raw.layerPerPallet : '').replace(/[\s\u00A0,]+/g, ''),
+    String(raw && raw.layerPerPallet != null ? raw.layerPerPallet : '').replace(
+      /[\s\u00A0,]+/g,
+      '',
+    ),
   );
   const cleanDim = function (val) {
     return cleanCellText(val);
@@ -3206,7 +3407,13 @@ function sanitizeA1Payload(raw) {
     cornerSideDim: cleanDim(raw && raw.cornerSideDim),
   };
 
-  if (!sku || /^[=+\-@]/.test(sku) || /\s/.test(sku) || sku.length > 80 || /^[\W_]+$/.test(sku)) {
+  if (
+    !sku ||
+    /^[=+\-@]/.test(sku) ||
+    /\s/.test(sku) ||
+    sku.length > 80 ||
+    /^[\W_]+$/.test(sku)
+  ) {
     return {ok: false, error: 'INVALID_A1_DATA: Mã SKU không hợp lệ.'};
   }
   if (model && (/^[=+\-@]/.test(model) || model.length > 40)) {
@@ -3215,14 +3422,33 @@ function sanitizeA1Payload(raw) {
   if (!isFinite(ct) || ct <= 0 || Math.floor(ct) !== ct || ct > 100000) {
     return {ok: false, error: 'INVALID_A1_DATA: CT phải là số nguyên dương.'};
   }
-  if (!isFinite(boxPerLayer) || boxPerLayer <= 0 || Math.floor(boxPerLayer) !== boxPerLayer || boxPerLayer > 10000) {
-    return {ok: false, error: 'INVALID_A1_DATA: Box/layer phải là số nguyên dương.'};
+  if (
+    !isFinite(boxPerLayer) ||
+    boxPerLayer <= 0 ||
+    Math.floor(boxPerLayer) !== boxPerLayer ||
+    boxPerLayer > 10000
+  ) {
+    return {
+      ok: false,
+      error: 'INVALID_A1_DATA: Box/layer phải là số nguyên dương.',
+    };
   }
-  if (!isFinite(layerPerPallet) || layerPerPallet <= 0 || Math.floor(layerPerPallet) !== layerPerPallet || layerPerPallet > 1000) {
-    return {ok: false, error: 'INVALID_A1_DATA: Layer/pallet phải là số nguyên dương.'};
+  if (
+    !isFinite(layerPerPallet) ||
+    layerPerPallet <= 0 ||
+    Math.floor(layerPerPallet) !== layerPerPallet ||
+    layerPerPallet > 1000
+  ) {
+    return {
+      ok: false,
+      error: 'INVALID_A1_DATA: Layer/pallet phải là số nguyên dương.',
+    };
   }
   if (ct * boxPerLayer * layerPerPallet > 10000000) {
-    return {ok: false, error: "INVALID_A1_DATA: Tổng Q'ty/pallet vượt ngưỡng cho phép."};
+    return {
+      ok: false,
+      error: "INVALID_A1_DATA: Tổng Q'ty/pallet vượt ngưỡng cho phép.",
+    };
   }
   const dimKeys = Object.keys(dims);
   for (let i = 0; i < dimKeys.length; i++) {
@@ -3275,15 +3501,27 @@ function writeA1RowBatched(sheet, layout, rowNum, item, includeComputed) {
     const boxPerPl = item.boxPerLayer * item.layerPerPallet;
     const qtyPerPl = boxPerPl * item.ct;
     const computedCols = [];
-    if (layout.boxPl >= 1) computedCols.push({col: layout.boxPl, val: boxPerPl});
-    if (layout.qtyPl >= 1) computedCols.push({col: layout.qtyPl, val: qtyPerPl});
+    if (layout.boxPl >= 1)
+      computedCols.push({col: layout.boxPl, val: boxPerPl});
+    if (layout.qtyPl >= 1)
+      computedCols.push({col: layout.qtyPl, val: qtyPerPl});
     if (computedCols.length > 0) {
-      const minC = Math.min.apply(null, computedCols.map(function (c) { return c.col; }));
-      const maxC = Math.max.apply(null, computedCols.map(function (c) { return c.col; }));
+      const minC = Math.min.apply(
+        null,
+        computedCols.map(function (c) {
+          return c.col;
+        }),
+      );
+      const maxC = Math.max.apply(
+        null,
+        computedCols.map(function (c) {
+          return c.col;
+        }),
+      );
       const fRange = sheet.getRange(rowNum, minC, 1, maxC - minC + 1);
       const formulas =
         fRange && typeof fRange.getFormulas === 'function'
-          ? (fRange.getFormulas()[0] || [])
+          ? fRange.getFormulas()[0] || []
           : [];
       for (let i = 0; i < computedCols.length; i++) {
         const c = computedCols[i];
@@ -3313,12 +3551,22 @@ function ensureA1ComputedValues(sheet, layout, rowNum, item) {
   if (layout.qtyPl >= 1) computedCols.push({col: layout.qtyPl, val: qtyPerPl});
   if (computedCols.length === 0) return;
 
-  const minC = Math.min.apply(null, computedCols.map(function (c) { return c.col; }));
-  const maxC = Math.max.apply(null, computedCols.map(function (c) { return c.col; }));
+  const minC = Math.min.apply(
+    null,
+    computedCols.map(function (c) {
+      return c.col;
+    }),
+  );
+  const maxC = Math.max.apply(
+    null,
+    computedCols.map(function (c) {
+      return c.col;
+    }),
+  );
   const fRange = sheet.getRange(rowNum, minC, 1, maxC - minC + 1);
   const formulas =
     fRange && typeof fRange.getFormulas === 'function'
-      ? (fRange.getFormulas()[0] || [])
+      ? fRange.getFormulas()[0] || []
       : [];
   const writeMap = {};
   for (let i = 0; i < computedCols.length; i++) {
@@ -3529,15 +3777,30 @@ function upsertA1RowOnSheet(sheet, mode, originalMatch, rawData, options) {
   if (dupRow !== -1) {
     return {ok: false, error: 'SKU_EXISTS: ' + item.sku};
   }
-  const lastDataRow = findLastDataRowByCols(sheet, [layout.sku], layout.minDataRow);
+  const lastDataRow = findLastDataRowByCols(
+    sheet,
+    [layout.sku],
+    layout.minDataRow,
+  );
   const newRow = lastDataRow + 1;
-  const templateRow = lastDataRow >= layout.minDataRow ? lastDataRow : layout.minDataRow;
+  const templateRow =
+    lastDataRow >= layout.minDataRow ? lastDataRow : layout.minDataRow;
 
   // Ghi gộp input trước để dòng mới tồn tại đầy đủ trên sheet (tương thích mock/Sheets),
   // rồi mới kéo công thức và điền Box/PL / Q'ty/pallet (chỉ khi ô chưa có công thức).
   writeA1RowBatched(sheet, layout, newRow, item, false);
-  const formulaRanges = buildFormulaRangesExcludingCols(layout.lastCol, inputCols);
-  ensureFormulasInRanges(sheet, templateRow, newRow, 1, formulaRanges, layout.minDataRow);
+  const formulaRanges = buildFormulaRangesExcludingCols(
+    layout.lastCol,
+    inputCols,
+  );
+  ensureFormulasInRanges(
+    sheet,
+    templateRow,
+    newRow,
+    1,
+    formulaRanges,
+    layout.minDataRow,
+  );
   ensureA1ComputedValues(sheet, layout, newRow, item);
   renumberA1TT(sheet, layout);
   return {ok: true, mode: 'create', rowNumber: newRow, item: item};
@@ -3549,7 +3812,9 @@ function deleteA1RowOnSheet(sheet, targetMatch) {
   if (targetRow === -1) {
     return {ok: false, error: 'SKU_NOT_FOUND'};
   }
-  const deletedSku = cleanCellText(sheet.getRange(targetRow, layout.sku, 1, 1).getValue());
+  const deletedSku = cleanCellText(
+    sheet.getRange(targetRow, layout.sku, 1, 1).getValue(),
+  );
   sheet.deleteRow(targetRow);
   renumberA1TT(sheet, layout);
   return {ok: true, deletedRowNumber: targetRow, deletedSku: deletedSku};
