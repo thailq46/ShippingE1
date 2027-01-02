@@ -18,9 +18,13 @@ export function Header({
   const title =
     activeView === 'dashboard'
       ? 'Dashboard'
-      : activeView === 'orderPacking'
-        ? 'Order Packing & Chia Pallet'
-        : 'Hệ thống Tạo Biên Bản Giao Hàng Tự Động';
+      : activeView === 'settings'
+        ? auth?.isSuperAdmin
+          ? 'Cài đặt hệ thống'
+          : 'Không tìm thấy trang'
+        : activeView === 'orderPacking'
+          ? 'Order Packing & Chia Pallet'
+          : 'Hệ thống Tạo Biên Bản Giao Hàng Tự Động';
 
   return (
     <header className="app-header">

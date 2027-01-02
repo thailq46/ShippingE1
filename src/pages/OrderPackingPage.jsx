@@ -212,6 +212,7 @@ export function OrderPackingPage({
   activeTab: controlledTab,
   onTabChange,
   onOpenLogin,
+  onOpenSettings,
   showToast,
 }) {
   const confirm = useConfirm();
@@ -317,6 +318,10 @@ export function OrderPackingPage({
   const [gsStatus, setGsStatus] = useState(null); // { type: 'ok'|'err', text: string }
 
   const openGsModal = () => {
+    if (!auth?.isSuperAdmin) {
+      showToast?.('Bạn không có quyền mở cấu hình kết nối DB.');
+      return;
+    }
     setGsForm({
       webAppUrl: store.syncConfig?.webAppUrl || '',
       apiKey: store.syncConfig?.apiKey || '',
@@ -1018,7 +1023,7 @@ export function OrderPackingPage({
             </button>
           )}
 
-          {canEdit && (
+          {auth?.isSuperAdmin && (
             <button
               type="button"
               className="btn btn-sm"
@@ -1254,7 +1259,7 @@ export function OrderPackingPage({
                 <FileSpreadsheet size={14} />
                 Làm từ file DC
               </button>
-              {canEdit && (
+              {auth?.isSuperAdmin && (
                 <button
                   type="button"
                   className="btn btn-sm"
@@ -2774,22 +2779,12 @@ export function OrderPackingPage({
             </button>
             <button
               type="button"
-              className="btn"
-              onClick={() => {
-                store.saveSyncConfig(gsForm);
-                showToast?.('Đã lưu cấu hình kết nối DB.');
-              }}
-            >
-              Lưu cấu hình
-            </button>
-            <button
-              type="button"
               className="btn btn-primary"
               disabled={store.isSyncing || (!gsWantA1 && !gsWantPlan)}
               onClick={handleSyncGs}
             >
               <RefreshCw size={14} className={store.isSyncing ? 'op-spin' : ''} />
-              Kết nối &amp; Tải ngay
+              Tải dữ liệu ngay
             </button>
           </>
         }
@@ -2816,72 +2811,35 @@ export function OrderPackingPage({
           </div>
         )}
 
-        <div className="op-form-grid">
-          <div className="op-form-field full">
-            <label className="op-form-label" htmlFor="op-gs-url">
-              Web App URL (Apps Script) *
-            </label>
-            <input
-              id="op-gs-url"
-              type="url"
-              className="op-form-input"
-              placeholder="https://script.google.com/macros/s/.../exec"
-              value={gsForm.webAppUrl}
-              onChange={(e) => setGsForm((f) => ({ ...f, webAppUrl: e.target.value }))}
-            />
-          </div>
-
-          <div className="op-form-field full">
-            <label className="op-form-label" htmlFor="op-gs-key">
-              API Key (tùy chọn — nếu có đặt trong Script Properties)
-            </label>
-            <input
-              id="op-gs-key"
-              type="password"
-              className="op-form-input"
-              placeholder="Để trống nếu không đặt API_KEY"
-              value={gsForm.apiKey}
-              onChange={(e) => setGsForm((f) => ({ ...f, apiKey: e.target.value }))}
-            />
-          </div>
-
-          <div className="op-form-field">
-            <label className="op-form-label" htmlFor="op-gs-a1">
-              Tên sheet Master A1
-            </label>
-            <input
-              id="op-gs-a1"
-              type="text"
-              className="op-form-input"
-              value={gsForm.a1SheetName}
-              onChange={(e) =>
-                setGsForm((f) => ({ ...f, a1SheetName: e.target.value }))
-              }
-            />
-          </div>
-
-          <div className="op-form-field">
-            <label className="op-form-label" htmlFor="op-gs-plan">
-              Tên sheet Plan ship
-            </label>
-            <input
-              id="op-gs-plan"
-              type="text"
-              className="op-form-input"
-              value={gsForm.planSheetName}
-              onChange={(e) =>
-                setGsForm((f) => ({ ...f, planSheetName: e.target.value }))
-              }
-            />
-          </div>
-        </div>
-
         <div className="op-sync-options">
-          <div className="op-form-hint" style={{ marginBottom: 2 }}>
-            Khi đã kết nối Live DB: app <strong>chỉ lưu URL/cấu hình kết nối</strong>, dữ
-            liệu <code>A1</code> và <code>Plan ship</code> luôn được đọc trực tiếp từ Google
-            Sheets (không cache vào <code>localStorage</code>). Hệ thống chỉ tải khi mở trang
-            hoặc bấm nút <strong>Làm mới</strong> để tránh giật bảng và xung đột khi đang sửa.
+          <div className="op-form-hint" style={{ marginBottom: 4 }}>
+            URL, API Key và tên sheet (<code>{gsForm.a1SheetName || 'A1'}</code>,{' '}
+            <code>{gsForm.planSheetName || 'Plan ship'}</code>) được quản lý tập
+            trung tại <strong>/settings</strong>.
+            {auth?.isSuperAdmin && onOpenSettings && (
+              <>
+                {' '}
+                <button
+                  type="button"
+                  className="btn-link"
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    padding: 0,
+                    color: 'var(--primary)',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    textDecoration: 'underline',
+                  }}
+                  onClick={() => {
+                    setGsModalOpen(false);
+                    onOpenSettings();
+                  }}
+                >
+                  Mở Cài đặt hệ thống →
+                </button>
+              </>
+            )}
           </div>
 
           <label className="op-checkbox-row">

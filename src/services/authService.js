@@ -44,6 +44,9 @@ export function mapAuthError(errorText) {
   if (code.includes('AUTH_REQUIRED')) {
     return 'Bạn cần đăng nhập tài khoản Admin để thực hiện thao tác này.';
   }
+  if (code.includes('FORBIDDEN_SUPER_ADMIN_ONLY')) {
+    return 'Chỉ tài khoản Super Admin (chủ hệ thống) mới có quyền thực hiện thao tác này.';
+  }
   if (code.includes('FORBIDDEN_ADMIN_ONLY')) {
     return 'Tài khoản của bạn không có quyền Admin để chỉnh sửa dữ liệu.';
   }
@@ -77,6 +80,7 @@ export function isAuthErrorCode(errorText) {
     code.includes('TOKEN_EXPIRED') ||
     code.includes('TOKEN_INVALID') ||
     code.includes('AUTH_REQUIRED') ||
+    code.includes('FORBIDDEN_SUPER_ADMIN_ONLY') ||
     code.includes('FORBIDDEN_ADMIN_ONLY') ||
     code.includes('USER_DISABLED_OR_NOT_FOUND')
   );
@@ -233,5 +237,17 @@ export function updateUserStatusRequest(config, token, {username, status}) {
     token,
     username,
     status,
+  });
+}
+
+export function getAppConfigRequest(config) {
+  return authGet(config, 'getAppConfig');
+}
+
+export function saveAppConfigRequest(config, token, payload) {
+  return authPost(config, {
+    action: 'saveAppConfig',
+    token,
+    ...payload,
   });
 }

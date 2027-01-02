@@ -1,5 +1,5 @@
 export const ORDER_PACKING_TABS = ['plan', 'pk', 'summary', 'a1'];
-export const APP_VIEWS = ['dashboard', 'delivery', 'orderPacking'];
+export const APP_VIEWS = ['dashboard', 'delivery', 'orderPacking', 'settings'];
 const ROUTE_STORAGE_KEY = 'deliveryhub_route_v1';
 
 export function isAppsScriptEnv() {
@@ -55,6 +55,9 @@ export function parseRoute(pathname = '', search = '', hash = '') {
   if (first === 'delivery' || second === 'delivery') {
     return {view: 'delivery', opTab: 'plan'};
   }
+  if (first === 'settings' || second === 'settings') {
+    return {view: 'settings', opTab: 'plan'};
+  }
   if (
     first === 'order-packing' ||
     first === 'orderpacking' ||
@@ -80,6 +83,7 @@ export function parseRoute(pathname = '', search = '', hash = '') {
 export function buildRouteUrl(view, opTab = 'plan') {
   const route = normalizeRoute(view, opTab);
   if (route.view === 'delivery') return '/delivery';
+  if (route.view === 'settings') return '/settings';
   if (route.view === 'orderPacking') {
     return route.opTab === 'plan'
       ? '/order-packing'
@@ -92,6 +96,7 @@ export function buildRouteUrl(view, opTab = 'plan') {
 export function buildRouteHash(view, opTab = 'plan') {
   const route = normalizeRoute(view, opTab);
   if (route.view === 'delivery') return 'delivery';
+  if (route.view === 'settings') return 'settings';
   if (route.view === 'orderPacking') {
     return route.opTab === 'plan'
       ? 'order-packing'

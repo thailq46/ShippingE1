@@ -557,15 +557,10 @@ test('TemplateModal gates delete button and sync tab by isAdmin while keeping cr
     /\{isAdmin && families\.length > 1 && \(\s*<button[\s\S]*?title=\{`Xóa mẫu \$\{family\.name\}`\}/,
   );
 
-  // Sync tab stays gated by isAdmin and auto-falls back when session expires
-  assert.match(
-    modalSrc,
-    /\{isAdmin && \(\s*<button[\s\S]*?Đồng bộ Google Sheets &amp; Sao lưu/,
-  );
-  assert.match(
-    modalSrc,
-    /if \(!isAdmin && activeTab === 'sync'\)\s*\{\s*setActiveTab\('editor'\);/,
-  );
+  // Duplicate sync tab removed — only Super Admin sees sync shortcut & link to /settings
+  assert.doesNotMatch(modalSrc, /id="tmWebAppUrl"/);
+  assert.doesNotMatch(modalSrc, /id="tmApiKey"/);
+  assert.match(modalSrc, /\{isSuperAdmin && \([\s\S]*?Cài đặt đồng bộ/);
 
   // Create & Duplicate stay unconditionally visible
   const createBtnIdx = modalSrc.indexOf('Thêm mẫu mới');

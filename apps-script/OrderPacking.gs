@@ -638,7 +638,8 @@ function verifyAdminJwt(token) {
     if (!payload || !payload.exp || nowSec >= Number(payload.exp)) {
       return {ok: false, error: 'TOKEN_EXPIRED'};
     }
-    if (String(payload.role || '').toLowerCase() !== 'admin') {
+    const payloadRole = String(payload.role || '').toLowerCase();
+    if (payloadRole !== 'admin' && payloadRole !== 'super_admin') {
       return {ok: false, error: 'FORBIDDEN_ADMIN_ONLY'};
     }
     return {ok: true, payload: payload};
@@ -1382,6 +1383,15 @@ function readPlanShipSheet(sheet, tz, columnMapping) {
 }
 
 function doGet(e) {
+  if (typeof withAuditLogMiddleware === 'function') {
+    return withAuditLogMiddleware('OrderPacking.gs', 'GET', e, function () {
+      return handleOpDoGet_(e);
+    });
+  }
+  return handleOpDoGet_(e);
+}
+
+function handleOpDoGet_(e) {
   try {
     const params = (e && e.parameter) || {};
     if (!isAuthorized(params.apiKey)) {
@@ -1685,6 +1695,15 @@ function ensureFormulasInRanges(
 }
 
 function doPost(e) {
+  if (typeof withAuditLogMiddleware === 'function') {
+    return withAuditLogMiddleware('OrderPacking.gs', 'POST', e, function () {
+      return handleOpDoPost_(e);
+    });
+  }
+  return handleOpDoPost_(e);
+}
+
+function handleOpDoPost_(e) {
   const lock = LockService.getScriptLock();
   let lockAcquired = false;
   try {

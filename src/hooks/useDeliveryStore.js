@@ -1,4 +1,4 @@
-import {useCallback, useMemo, useRef, useState} from 'react';
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {INITIAL_TEMPLATES} from '../constants/carriers';
 import {
   DEFAULT_PAGE_SETUP,
@@ -449,6 +449,23 @@ export function useDeliveryStore(showToast, templateManager) {
     [saveShipmentColumnConfig],
   );
 
+  const applyRemoteColumnConfig = useCallback(
+    (rawConfig) => {
+      try {
+        const nextConfig = validateColumnConfig(rawConfig);
+        window.localStorage.setItem(
+          STORAGE_KEYS.SHIPMENT_COLUMN_CONFIG,
+          JSON.stringify(nextConfig),
+        );
+        setColumnConfig(nextConfig);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [],
+  );
+
   const savePageSetup = useCallback(
     (rawSetup) => {
       const next = normalizePageSetup(rawSetup);
@@ -817,6 +834,7 @@ export function useDeliveryStore(showToast, templateManager) {
     handleShipmentFilesUpload,
     saveShipmentColumnConfig,
     resetShipmentColumnConfig,
+    applyRemoteColumnConfig,
     savePageSetup,
     resetPageSetup,
     updateTemplateStatus,

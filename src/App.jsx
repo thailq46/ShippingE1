@@ -16,6 +16,7 @@ import {useTheme} from './hooks/useTheme';
 import {DashboardPage} from './pages/DashboardPage';
 import {DeliveryPage} from './pages/DeliveryPage';
 import {OrderPackingPage} from './pages/OrderPackingPage';
+import {SettingsPage} from './pages/SettingsPage';
 import {
   isAppsScriptEnv,
   normalizeRoute,
@@ -46,6 +47,24 @@ export default function App() {
   const templateManager = useTemplateManager(notification.showToast, auth);
   const store = useDeliveryStore(notification.showToast, templateManager);
   const orderPackingStore = useOrderPackingStore(notification.showToast, auth);
+
+  // Hydrate dynamic global config (_AppConfig) so column changes apply without rebuilding
+  useEffect(() => {
+    if (!auth.isAuthConfigured) return;
+    let active = true;
+    auth
+      .fetchAppConfig()
+      .then((res) => {
+        if (!active || !res?.shipmentColumnConfig) return;
+        store.applyRemoteColumnConfig(res.shipmentColumnConfig);
+      })
+      .catch(() => {
+        // Offline / legacy Code.gs safely falls back to localStorage / defaults
+      });
+    return () => {
+      active = false;
+    };
+  }, [auth.isAuthConfigured]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (isAppsScriptEnv()) {
@@ -158,10 +177,13 @@ export default function App() {
         packingPalletCount={orderPackingStore.checkSheetRows.length}
         templateCount={templateManager.families.length}
         hasDefaultSignature={Boolean(store.defaultSignature)}
+        isSuperAdmin={Boolean(auth.isSuperAdmin)}
         isMobileOpen={sidebar.isMobileOpen}
         onCloseMobile={sidebar.closeMobile}
         onOpenTemplates={() => setTemplateModalOpen(true)}
-        onOpenConfig={() => setConfigModalOpen(true)}
+        onOpenConfig={() =>
+          auth.isSuperAdmin ? navigate('settings') : setConfigModalOpen(true)
+        }
         onOpenPageSetup={() => setPageSetupModalOpen(true)}
         onOpenDefaultSignature={() => setDefaultSignatureModalOpen(true)}
       />
@@ -191,7 +213,19 @@ export default function App() {
             onQuickTruckUpload={handleQuickTruckUpload}
             onQuickShipmentUpload={handleQuickShipmentUpload}
             onOpenTemplates={() => setTemplateModalOpen(true)}
-            onOpenConfig={() => setConfigModalOpen(true)}
+            onOpenConfig={() =>
+              auth.isSuperAdmin ? navigate('settings') : setConfigModalOpen(true)
+            }
+          />
+        ) : activeView === 'settings' ? (
+          <SettingsPage
+            auth={auth}
+            store={store}
+            templateManager={templateManager}
+            orderPackingStore={orderPackingStore}
+            onOpenLogin={() => setLoginModalOpen(true)}
+            onBackDashboard={() => navigate('dashboard')}
+            showToast={notification.showToast}
           />
         ) : activeView === 'orderPacking' ? (
           <OrderPackingPage
@@ -200,6 +234,7 @@ export default function App() {
             activeTab={opTab}
             onTabChange={handleOpTabChange}
             onOpenLogin={() => setLoginModalOpen(true)}
+            onOpenSettings={() => navigate('settings')}
             showToast={notification.showToast}
           />
         ) : (
@@ -224,12 +259,17 @@ export default function App() {
         open={templateModalOpen}
         manager={templateManager}
         isAdmin={Boolean(auth.isAdmin)}
+        isSuperAdmin={Boolean(auth.isSuperAdmin)}
         currentUser={auth.user}
         onClose={() => setTemplateModalOpen(false)}
         onPreviewApplied={(familyId) => {
           store.setForwarderFilter(familyId);
           navigate('delivery');
           setTemplateModalOpen(false);
+        }}
+        onOpenSettings={() => {
+          setTemplateModalOpen(false);
+          navigate('settings');
         }}
       />
 

@@ -7,6 +7,7 @@ import {
   PackageCheck,
   PenLine,
   Settings,
+  ShieldCheck,
   SlidersHorizontal,
   X,
 } from 'lucide-react';
@@ -31,6 +32,7 @@ export function Sidebar({
   packingPalletCount = 0,
   templateCount,
   hasDefaultSignature,
+  isSuperAdmin = false,
   isMobileOpen,
   onCloseMobile,
   onOpenTemplates,
@@ -179,20 +181,37 @@ export function Sidebar({
                   <span className="nav-badge">{templateCount}</span>
                 </button>
 
-                <button
-                  type="button"
-                  className="nav-item nav-child"
-                  data-tooltip="Cấu hình cột Shipment"
-                  onClick={() => {
-                    onCloseMobile();
-                    onOpenConfig();
-                  }}
-                >
-                  <span className="nav-icon" aria-hidden="true">
-                    <Columns3 size={17} />
-                  </span>
-                  <span className="nav-label">Cấu hình cột Shipment</span>
-                </button>
+                {isSuperAdmin && (
+                  <button
+                    type="button"
+                    className={`nav-item nav-child${activeView === 'settings' ? ' active' : ''}`}
+                    data-tooltip="Cài đặt hệ thống (Super Admin)"
+                    aria-current={activeView === 'settings' ? 'page' : undefined}
+                    onClick={() => onNavigate('settings')}
+                  >
+                    <span className="nav-icon" aria-hidden="true">
+                      <ShieldCheck size={17} />
+                    </span>
+                    <span className="nav-label">Cài đặt hệ thống</span>
+                  </button>
+                )}
+
+                {isSuperAdmin && (
+                  <button
+                    type="button"
+                    className="nav-item nav-child"
+                    data-tooltip="Cấu hình cột Shipment"
+                    onClick={() => {
+                      onCloseMobile();
+                      onOpenConfig();
+                    }}
+                  >
+                    <span className="nav-icon" aria-hidden="true">
+                      <Columns3 size={17} />
+                    </span>
+                    <span className="nav-label">Cấu hình cột Shipment</span>
+                  </button>
+                )}
 
                 <button
                   type="button"

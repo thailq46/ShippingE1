@@ -1,13 +1,10 @@
 import {
   AlertTriangle,
   CheckCircle2,
-  Cloud,
   Copy,
   Database,
-  Download,
   Equal,
   Eye,
-  EyeOff,
   FileSpreadsheet,
   GripVertical,
   History,
@@ -17,6 +14,7 @@ import {
   RotateCcw,
   Save,
   Search,
+  Settings,
   SlidersHorizontal,
   Trash2,
   Upload,
@@ -65,9 +63,11 @@ export function TemplateModal({
   open,
   manager,
   isAdmin = false,
+  isSuperAdmin = false,
   currentUser = null,
   onClose,
   onPreviewApplied,
+  onOpenSettings,
 }) {
   const confirm = useConfirm();
   const {
@@ -79,8 +79,6 @@ export function TemplateModal({
     getVersionsForFamily,
     syncConfig,
     syncBusy,
-    syncMessage,
-    updateSyncConfig,
     createFamilyWithVersion,
     duplicateFamily,
     removeFamily,
@@ -89,10 +87,7 @@ export function TemplateModal({
     parseExcelTemplate,
     restoreVersion,
     applyDraftPreview,
-    testConnection,
     syncNow,
-    exportBackup,
-    importBackup,
   } = manager;
 
   const [activeTab, setActiveTab] = useState('editor');
@@ -115,11 +110,8 @@ export function TemplateModal({
     '';
   const [author, setAuthor] = useState(resolvedDefaultAuthor);
   const [isDragOver, setIsDragOver] = useState(false);
-  const [showApiKey, setShowApiKey] = useState(false);
-  const [importMode, setImportMode] = useState('merge'); // 'merge' | 'replace'
   const [isSaving, setIsSaving] = useState(false);
   const excelInputRef = useRef(null);
-  const jsonInputRef = useRef(null);
   const scrollBodyRef = useRef(null);
   const colTbodyRef = useRef(null);
   const colRowIdSeqRef = useRef(0);
@@ -215,10 +207,10 @@ export function TemplateModal({
   }, [open, isCreatingNew, selectedFamilyId, activeVersionObj?.versionId, resolvedDefaultAuthor]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    if (!isAdmin && activeTab === 'sync') {
+    if (activeTab === 'sync') {
       setActiveTab('editor');
     }
-  }, [isAdmin, activeTab]);
+  }, [activeTab]);
 
   const filteredFamilies = useMemo(() => {
     const kw = searchTerm.trim().toLowerCase();
@@ -707,30 +699,6 @@ export function TemplateModal({
     onPreviewApplied?.(selectedFamily.familyId);
   };
 
-  const handleImportJson = async (file) => {
-    if (!file) return;
-    if (importMode === 'replace') {
-      const ok = await confirm({
-        title: 'Thay thế toàn bộ mẫu biên bản?',
-        message:
-          'Thay thế toàn bộ mẫu biên bản hiện tại bằng dữ liệu từ file JSON?',
-        variant: 'warning',
-        confirmText: 'Thay thế',
-        cancelText: 'Hủy',
-      });
-      if (!ok) return;
-    }
-    try {
-      await importBackup(file, importMode);
-    } catch (error) {
-      setParserStatus({
-        type: 'error',
-        message:
-          error instanceof Error ? error.message : 'Không nhập được file JSON.',
-      });
-    }
-  };
-
   return (
     <Modal
       id="templateModal"
@@ -943,17 +911,42 @@ export function TemplateModal({
                       Lịch sử phiên bản ({familyVersions.length})
                     </button>
                   )}
-                  {isAdmin && (
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={activeTab === 'sync'}
-                      className={`tm-tab${activeTab === 'sync' ? ' active' : ''}`}
-                      onClick={() => setActiveTab('sync')}
+                  {isSuperAdmin && (
+                    <div
+                      style={{
+                        marginLeft: 'auto',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 6,
+                        paddingBottom: 6,
+                      }}
                     >
-                      <Cloud size={15} />
-                      Đồng bộ Google Sheets &amp; Sao lưu
-                    </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        disabled={Boolean(syncBusy)}
+                        title="Đồng bộ mẫu biên bản với Google Sheets"
+                        onClick={syncNow}
+                      >
+                        {syncBusy === 'sync' ? (
+                          <Loader2 size={13} className="tm-spin" />
+                        ) : (
+                          <RefreshCw size={13} />
+                        )}
+                        Đồng bộ
+                      </button>
+                      {onOpenSettings && (
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-soft"
+                          title="Mở Cài đặt hệ thống (/settings) để đổi URL, API Key & Sao lưu JSON"
+                          onClick={onOpenSettings}
+                        >
+                          <Settings size={13} />
+                          Cài đặt đồng bộ
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
               </div>
@@ -1631,189 +1624,6 @@ export function TemplateModal({
                         </div>
                       );
                     })}
-                  </div>
-                </div>
-              )}
-
-              {/* ---------- TAB 3: SYNC & BACKUP (Admin only) ---------- */}
-              {isAdmin && activeTab === 'sync' && (
-                <div className="tm-scroll-body">
-                  <div className="tm-section">
-                    <div className="tm-section-head">
-                      <div>
-                        <h5>Kết nối Google Sheets (Apps Script)</h5>
-                        <p>
-                          Chỉ đồng bộ cấu trúc mẫu (Schema) và tùy chọn file mẫu
-                          trống. Tuyệt đối không gửi dữ liệu chuyến, hóa đơn hay
-                          chữ ký.
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="tm-form-grid">
-                      <div className="tm-field span-2">
-                        <label htmlFor="tmWebAppUrl">Web App URL</label>
-                        <input
-                          id="tmWebAppUrl"
-                          type="url"
-                          placeholder="https://script.google.com/macros/s/.../exec"
-                          value={syncConfig.webAppUrl}
-                          onChange={(e) =>
-                            updateSyncConfig({webAppUrl: e.target.value})
-                          }
-                        />
-                      </div>
-
-                      <div className="tm-field span-2">
-                        <label htmlFor="tmApiKey">API Key (tùy chọn)</label>
-                        <div className="tm-password-wrap">
-                          <input
-                            id="tmApiKey"
-                            type={showApiKey ? 'text' : 'password'}
-                            placeholder="Nhập khóa khớp với Script Properties API_KEY..."
-                            value={syncConfig.apiKey}
-                            onChange={(e) =>
-                              updateSyncConfig({apiKey: e.target.value})
-                            }
-                          />
-                          <button
-                            type="button"
-                            className="tm-eye-btn"
-                            aria-label={
-                              showApiKey ? 'Ẩn API Key' : 'Hiện API Key'
-                            }
-                            onClick={() => setShowApiKey((prev) => !prev)}
-                          >
-                            {showApiKey ? (
-                              <EyeOff size={15} />
-                            ) : (
-                              <Eye size={15} />
-                            )}
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="tm-sync-actions">
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        disabled={Boolean(syncBusy)}
-                        onClick={testConnection}
-                      >
-                        {syncBusy === 'test' ? (
-                          <Loader2 size={14} className="tm-spin" />
-                        ) : (
-                          <CheckCircle2 size={14} />
-                        )}
-                        Kiểm tra kết nối
-                      </button>
-
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-primary"
-                        disabled={Boolean(syncBusy)}
-                        onClick={syncNow}
-                      >
-                        {syncBusy === 'sync' ? (
-                          <Loader2 size={14} className="tm-spin" />
-                        ) : (
-                          <RefreshCw size={14} />
-                        )}
-                        Đồng bộ ngay
-                      </button>
-                    </div>
-
-                    <div className="tm-sync-status-line">
-                      <Cloud size={15} />
-                      <span>
-                        <strong>Đồng bộ gần nhất:</strong>{' '}
-                        {formatDateTime(syncConfig.lastSyncedAt)} ·{' '}
-                        {syncMessage}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="tm-section">
-                    <div className="tm-section-head">
-                      <div>
-                        <h5>Sao lưu ngoại tuyến (Offline Backup)</h5>
-                        <p>
-                          Tự động lược bỏ dữ liệu nhị phân{' '}
-                          <code>rawFile.buffer</code> khi xuất file JSON.
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="tm-backup-grid">
-                      <div className="tm-backup-card">
-                        <div>
-                          <strong>Xuất cấu hình (.json)</strong>
-                          <p>
-                            Tải xuống file{' '}
-                            <code>bbgh-templates-backup-YYYYMMDD.json</code> gồm{' '}
-                            {families.length} hãng và toàn bộ lịch sử phiên bản.
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          onClick={exportBackup}
-                        >
-                          <Download size={14} />
-                          Xuất cấu hình (.json)
-                        </button>
-                      </div>
-
-                      <div className="tm-backup-card">
-                        <div>
-                          <strong>Nhập cấu hình (.json)</strong>
-                          <p>
-                            Chọn chế độ hợp nhất (giữ nguyên mẫu hiện có) hoặc
-                            thay thế toàn bộ.
-                          </p>
-                          <div className="tm-import-mode-row">
-                            <label>
-                              <input
-                                type="radio"
-                                name="tmImportMode"
-                                checked={importMode === 'merge'}
-                                onChange={() => setImportMode('merge')}
-                              />
-                              Hợp nhất
-                            </label>
-                            <label>
-                              <input
-                                type="radio"
-                                name="tmImportMode"
-                                checked={importMode === 'replace'}
-                                onChange={() => setImportMode('replace')}
-                              />
-                              Thay thế
-                            </label>
-                          </div>
-                        </div>
-                        <input
-                          ref={jsonInputRef}
-                          type="file"
-                          accept=".json,application/json"
-                          hidden
-                          onChange={(e) => {
-                            const f = e.target.files?.[0];
-                            if (f) handleImportJson(f);
-                            e.target.value = '';
-                          }}
-                        />
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-soft"
-                          onClick={() => jsonInputRef.current?.click()}
-                        >
-                          <Upload size={14} />
-                          Nhập cấu hình (.json)
-                        </button>
-                      </div>
-                    </div>
                   </div>
                 </div>
               )}

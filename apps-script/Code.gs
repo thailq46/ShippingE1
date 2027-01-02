@@ -27,8 +27,25 @@
 const SHEET_FAMILIES = 'Template_Families';
 const SHEET_VERSIONS = 'Template_Versions';
 const SHEET_USERS = 'Users';
+const SHEET_APP_CONFIG = '_AppConfig';
+const GLOBAL_APP_CONFIG_KEY = 'deliveryHubGlobalConfig';
 const MAX_CELL_CHARS = 50000;
 const JWT_TTL_SECONDS = 600; // Hết hạn sau 10 phút
+
+const APP_CONFIG_HEADERS = ['config_key', 'config_value_json', 'updated_at'];
+
+const DEFAULT_GLOBAL_APP_CONFIG = {
+  shipmentColumnConfig: {
+    date: 'Pick up date, Ship Date',
+    dn: 'DN',
+    gpn: 'GPN',
+    quantity: 'SHIPPING QTY',
+  },
+  orderPacking: {
+    a1SheetName: 'A1',
+    planSheetName: 'Plan ship',
+  },
+};
 
 const FAMILY_HEADERS = [
   'family_id',
@@ -156,7 +173,105 @@ function ensureDatabase() {
   const familiesSheet = ensureSheet(ss, SHEET_FAMILIES, FAMILY_HEADERS);
   const versionsSheet = ensureSheet(ss, SHEET_VERSIONS, VERSION_HEADERS);
   const usersSheet = ensureSheet(ss, SHEET_USERS, USER_HEADERS);
-  return {ss, familiesSheet, versionsSheet, usersSheet};
+  const appConfigSheet = ensureSheet(ss, SHEET_APP_CONFIG, APP_CONFIG_HEADERS);
+  return {ss, familiesSheet, versionsSheet, usersSheet, appConfigSheet};
+}
+
+function isAdminRole(role) {
+  const r = String(role || '').toLowerCase();
+  return r === 'admin' || r === 'super_admin';
+}
+
+function isSuperAdminRole(role) {
+  return String(role || '').toLowerCase() === 'super_admin';
+}
+
+function normalizeGlobalAppConfig(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const ship =
+    src.shipmentColumnConfig && typeof src.shipmentColumnConfig === 'object'
+      ? src.shipmentColumnConfig
+      : {};
+  const op =
+    src.orderPacking && typeof src.orderPacking === 'object'
+      ? src.orderPacking
+      : {};
+  const dShip = DEFAULT_GLOBAL_APP_CONFIG.shipmentColumnConfig;
+  const dOp = DEFAULT_GLOBAL_APP_CONFIG.orderPacking;
+  return {
+    shipmentColumnConfig: {
+      date: String(ship.date || dShip.date).trim() || dShip.date,
+      dn: String(ship.dn || dShip.dn).trim() || dShip.dn,
+      gpn: String(ship.gpn || dShip.gpn).trim() || dShip.gpn,
+      quantity:
+        String(ship.quantity || dShip.quantity).trim() || dShip.quantity,
+    },
+    orderPacking: {
+      a1SheetName:
+        String(op.a1SheetName || dOp.a1SheetName).trim() || dOp.a1SheetName,
+      planSheetName:
+        String(op.planSheetName || dOp.planSheetName).trim() ||
+        dOp.planSheetName,
+    },
+  };
+}
+
+function readGlobalAppConfig(appConfigSheet) {
+  if (!appConfigSheet || appConfigSheet.getLastRow() < 2) {
+    return {
+      config: normalizeGlobalAppConfig(null),
+      updatedAt: '',
+    };
+  }
+  const rows = appConfigSheet
+    .getRange(2, 1, appConfigSheet.getLastRow() - 1, 3)
+    .getValues();
+  for (let i = 0; i < rows.length; i++) {
+    if (String(rows[i][0] || '').trim() === GLOBAL_APP_CONFIG_KEY) {
+      let parsed = null;
+      try {
+        parsed = JSON.parse(String(rows[i][1] || '{}'));
+      } catch (err) {
+        parsed = null;
+      }
+      return {
+        config: normalizeGlobalAppConfig(parsed),
+        updatedAt: toIsoOrString(rows[i][2]),
+      };
+    }
+  }
+  return {
+    config: normalizeGlobalAppConfig(null),
+    updatedAt: '',
+  };
+}
+
+function writeGlobalAppConfig(appConfigSheet, nextConfig, nowIso) {
+  const normalized = normalizeGlobalAppConfig(nextConfig);
+  const jsonText = JSON.stringify(normalized);
+  if (jsonText.length > MAX_CELL_CHARS) {
+    throw new Error('CONFIG_TOO_LARGE');
+  }
+  let targetRow = -1;
+  if (appConfigSheet.getLastRow() >= 2) {
+    const keys = appConfigSheet
+      .getRange(2, 1, appConfigSheet.getLastRow() - 1, 1)
+      .getValues();
+    for (let i = 0; i < keys.length; i++) {
+      if (String(keys[i][0] || '').trim() === GLOBAL_APP_CONFIG_KEY) {
+        targetRow = i + 2;
+        break;
+      }
+    }
+  }
+  if (targetRow > 0) {
+    appConfigSheet
+      .getRange(targetRow, 1, 1, 3)
+      .setValues([[GLOBAL_APP_CONFIG_KEY, jsonText, nowIso]]);
+  } else {
+    appConfigSheet.appendRow([GLOBAL_APP_CONFIG_KEY, jsonText, nowIso]);
+  }
+  return {config: normalized, updatedAt: nowIso};
 }
 
 // ======================= JWT HS256 & USER AUTH =======================
@@ -343,6 +458,43 @@ function setupInitialAdmin() {
   );
 }
 
+/**
+ * Chạy 1 lần trong Apps Script để tạo/cập nhật tài khoản chủ hệ thống (super_admin).
+ * Lưu ý: Sau khi đăng nhập lần đầu, hãy đổi mật khẩu ngay trong giao diện web!
+ */
+function setupSuperAdmin() {
+  const {usersSheet} = ensureDatabase();
+  getOrCreateJwtSecret();
+  const targetUsername = 'v1584553_sp';
+  const existing = findUserByUsername(usersSheet, targetUsername);
+  const nowIso = new Date().toISOString();
+  if (existing) {
+    usersSheet.getRange(existing._rowNumber, 5).setValue('super_admin');
+    usersSheet.getRange(existing._rowNumber, 6).setValue('active');
+    usersSheet.getRange(existing._rowNumber, 8).setValue(nowIso);
+    Logger.log(
+      'Tài khoản super_admin ' +
+        targetUsername.toUpperCase() +
+        ' đã tồn tại — đã đảm bảo quyền super_admin và trạng thái active.',
+    );
+    return;
+  }
+  usersSheet.appendRow([
+    'usr_' + Utilities.getUuid().slice(0, 8),
+    targetUsername,
+    hashPassword('Admin123@'),
+    'V1584553_SP',
+    'super_admin',
+    'active',
+    nowIso,
+    nowIso,
+    '',
+  ]);
+  Logger.log(
+    'Đã tạo tài khoản super_admin V1584553_SP. Hãy đổi mật khẩu sau khi đăng nhập lần đầu!',
+  );
+}
+
 function issueTokenForUser(userRow) {
   const secret = getOrCreateJwtSecret();
   const nowSec = Math.floor(Date.now() / 1000);
@@ -365,7 +517,7 @@ function issueTokenForUser(userRow) {
   };
 }
 
-function authenticateRequestToken(usersSheet, token, requireAdmin) {
+function authenticateRequestToken(usersSheet, token, requiredRole) {
   const secret = getOrCreateJwtSecret();
   const verified = verifyJwt(token, secret);
   if (!verified.ok) return verified;
@@ -375,8 +527,14 @@ function authenticateRequestToken(usersSheet, token, requireAdmin) {
     return {ok: false, error: 'USER_DISABLED_OR_NOT_FOUND'};
   }
   const pub = serializeUserPublic(user);
-  if (requireAdmin && pub.role !== 'admin') {
-    return {ok: false, error: 'FORBIDDEN_ADMIN_ONLY'};
+  if (requiredRole === 'super_admin') {
+    if (!isSuperAdminRole(pub.role)) {
+      return {ok: false, error: 'FORBIDDEN_SUPER_ADMIN_ONLY'};
+    }
+  } else if (requiredRole === true || requiredRole === 'admin') {
+    if (!isAdminRole(pub.role)) {
+      return {ok: false, error: 'FORBIDDEN_ADMIN_ONLY'};
+    }
   }
   return {ok: true, payload: verified.payload, user: pub};
 }
@@ -487,6 +645,15 @@ function saveRawFileToDrive(base64Data, fileName, mimeType) {
 }
 
 function doGet(e) {
+  if (typeof withAuditLogMiddleware === 'function') {
+    return withAuditLogMiddleware('Code.gs', 'GET', e, function () {
+      return handleDoGet_(e);
+    });
+  }
+  return handleDoGet_(e);
+}
+
+function handleDoGet_(e) {
   try {
     const params = (e && e.parameter) || {};
     if (!isAuthorized(params.apiKey)) {
@@ -494,7 +661,20 @@ function doGet(e) {
     }
 
     const action = String(params.action || 'ping');
-    const {ss, familiesSheet, versionsSheet, usersSheet} = ensureDatabase();
+    const {ss, familiesSheet, versionsSheet, usersSheet, appConfigSheet} =
+      ensureDatabase();
+
+    if (action === 'getAppConfig') {
+      const cfg = readGlobalAppConfig(appConfigSheet);
+      return jsonResponse({
+        ok: true,
+        data: {
+          shipmentColumnConfig: cfg.config.shipmentColumnConfig,
+          orderPacking: cfg.config.orderPacking,
+          updatedAt: cfg.updatedAt,
+        },
+      });
+    }
 
     if (action === 'verifyToken') {
       const auth = authenticateRequestToken(usersSheet, params.token, false);
@@ -577,6 +757,15 @@ function doGet(e) {
 }
 
 function doPost(e) {
+  if (typeof withAuditLogMiddleware === 'function') {
+    return withAuditLogMiddleware('Code.gs', 'POST', e, function () {
+      return handleDoPost_(e);
+    });
+  }
+  return handleDoPost_(e);
+}
+
+function handleDoPost_(e) {
   const lock = LockService.getScriptLock();
   let lockAcquired = false;
   try {
@@ -588,12 +777,59 @@ function doPost(e) {
       return jsonResponse({ok: false, error: 'UNAUTHORIZED'});
     }
 
+    const preAction = String(body.action || '');
+    if (preAction === 'appendClientLogs') {
+      if (typeof recordClientLogBatch !== 'function') {
+        return jsonResponse({ok: true, data: {written: 0, dropped: 0, disabled: true}});
+      }
+      const actorHint =
+        typeof extractActorHintFromToken === 'function'
+          ? extractActorHintFromToken(body.token)
+          : null;
+      const logRes = recordClientLogBatch(body.logs, {actor: actorHint});
+      return jsonResponse({ok: true, data: logRes});
+    }
+
     lock.waitLock(10000);
     lockAcquired = true;
 
     const action = String(body.action || '');
-    const {familiesSheet, versionsSheet, usersSheet} = ensureDatabase();
+    const {familiesSheet, versionsSheet, usersSheet, appConfigSheet} =
+      ensureDatabase();
     const nowIso = new Date().toISOString();
+
+    if (action === 'saveAppConfig') {
+      const auth = authenticateRequestToken(
+        usersSheet,
+        body.token,
+        'super_admin',
+      );
+      if (!auth.ok) {
+        return jsonResponse({ok: false, error: auth.error});
+      }
+      const current = readGlobalAppConfig(appConfigSheet).config;
+      const merged = {
+        shipmentColumnConfig: body.shipmentColumnConfig
+          ? Object.assign(
+              {},
+              current.shipmentColumnConfig,
+              body.shipmentColumnConfig,
+            )
+          : current.shipmentColumnConfig,
+        orderPacking: body.orderPacking
+          ? Object.assign({}, current.orderPacking, body.orderPacking)
+          : current.orderPacking,
+      };
+      const saved = writeGlobalAppConfig(appConfigSheet, merged, nowIso);
+      return jsonResponse({
+        ok: true,
+        data: {
+          shipmentColumnConfig: saved.config.shipmentColumnConfig,
+          orderPacking: saved.config.orderPacking,
+          updatedAt: saved.updatedAt,
+        },
+      });
+    }
 
     if (action === 'login') {
       const username = String(body.username || '')
@@ -645,10 +881,19 @@ function doPost(e) {
         .toLowerCase();
       const password = String(body.password || '');
       const displayName = String(body.displayName || username).trim();
+      const requestedRole = String(body.role || 'user').toLowerCase();
+      if (
+        requestedRole === 'super_admin' &&
+        !isSuperAdminRole(auth.user.role)
+      ) {
+        return jsonResponse({ok: false, error: 'FORBIDDEN_SUPER_ADMIN_ONLY'});
+      }
       const role =
-        String(body.role || 'user').toLowerCase() === 'admin'
-          ? 'admin'
-          : 'user';
+        requestedRole === 'super_admin'
+          ? 'super_admin'
+          : requestedRole === 'admin'
+            ? 'admin'
+            : 'user';
       if (!username || !/^[a-z0-9._-]{3,32}$/.test(username)) {
         return jsonResponse({ok: false, error: 'INVALID_USERNAME'});
       }
@@ -703,6 +948,9 @@ function doPost(e) {
       if (!target) {
         return jsonResponse({ok: false, error: 'USER_NOT_FOUND'});
       }
+      if (isSuperAdminRole(target.role) && !isSuperAdminRole(auth.user.role)) {
+        return jsonResponse({ok: false, error: 'FORBIDDEN_SUPER_ADMIN_ONLY'});
+      }
       if (targetUsername === auth.user.username && nextStatus === 'disabled') {
         return jsonResponse({ok: false, error: 'CANNOT_DISABLE_SELF'});
       }
@@ -738,7 +986,10 @@ function doPost(e) {
         toIsoOrString(f.updatedAt) || nowIso,
       ]);
 
-      const versionActualHeaders = getSheetHeaders(versionsSheet, VERSION_HEADERS);
+      const versionActualHeaders = getSheetHeaders(
+        versionsSheet,
+        VERSION_HEADERS,
+      );
       const versionRows = versions.map((v) => {
         const obj = {
           version_id: String(v.versionId || 'ver_' + Utilities.getUuid()),
@@ -752,7 +1003,9 @@ function doPost(e) {
           created_by_email: getCallerGoogleEmail(v.createdByEmail),
           created_at: toIsoOrString(v.createdAt) || nowIso,
         };
-        return versionActualHeaders.map((h) => (obj[h] !== undefined ? obj[h] : ''));
+        return versionActualHeaders.map((h) =>
+          obj[h] !== undefined ? obj[h] : '',
+        );
       });
 
       if (familyRows.length > 0) {

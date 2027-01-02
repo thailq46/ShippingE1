@@ -1,12 +1,20 @@
 import {useCallback, useEffect, useState} from 'react';
+import {
+  DEFAULT_AUTH_CONFIG,
+  getRoleLabel,
+  isAdminRole,
+  isSuperAdminRole,
+} from '../config/appConfig';
 import {STORAGE_KEYS} from '../constants/storageKeys';
 import {
   changePasswordRequest,
   createUserRequest,
   decodeJwtPayload,
+  getAppConfigRequest,
   isAuthErrorCode,
   listUsersRequest,
   loginRequest,
+  saveAppConfigRequest,
   updateUserStatusRequest,
   verifyTokenRequest,
 } from '../services/authService';
@@ -38,12 +46,10 @@ function safeRemove(key) {
 
 function loadInitialAuthConfig() {
   const tplSync = safeLoadJson(STORAGE_KEYS.TEMPLATE_SYNC_CONFIG, {}) || {};
-  const envUrl = String(import.meta.env.VITE_AUTH_WEB_APP_URL || '').trim();
-  const envKey = String(import.meta.env.VITE_AUTH_API_KEY || '').trim();
-
   return {
-    webAppUrl: envUrl || String(tplSync.webAppUrl || '').trim(),
-    apiKey: envKey || String(tplSync.apiKey || '').trim(),
+    webAppUrl:
+      DEFAULT_AUTH_CONFIG.webAppUrl || String(tplSync.webAppUrl || '').trim(),
+    apiKey: DEFAULT_AUTH_CONFIG.apiKey || String(tplSync.apiKey || '').trim(),
   };
 }
 
@@ -80,7 +86,8 @@ export function useAuth(showToast) {
   const isAuthConfigured = Boolean(String(authConfig.webAppUrl || '').trim());
   const isAuthenticated = Boolean(session?.token && remainingSec > 0);
   const user = isAuthenticated ? session.user : null;
-  const isAdmin = Boolean(isAuthenticated && user?.role === 'admin');
+  const isSuperAdmin = Boolean(isAuthenticated && isSuperAdminRole(user?.role));
+  const isAdmin = Boolean(isAuthenticated && isAdminRole(user?.role));
   const token = isAuthenticated ? session.token : '';
 
   const logout = useCallback(
@@ -161,7 +168,7 @@ export function useAuth(showToast) {
         setRemainingSec(Math.max(0, Math.floor((expMs - Date.now()) / 1000)));
         safeSaveJson(STORAGE_KEYS.AUTH_SESSION, nextSession);
         showToast?.(
-          `Đăng nhập thành công: ${data.user.displayName} (${data.user.role === 'admin' ? 'Admin' : 'User'}) · Hết hạn sau 10 phút.`,
+          `Đăng nhập thành công: ${data.user.displayName} (${getRoleLabel(data.user.role)}) · Hết hạn sau 10 phút.`,
         );
         return true;
       } finally {
@@ -200,6 +207,19 @@ export function useAuth(showToast) {
     [authConfig, token],
   );
 
+  const fetchAppConfig = useCallback(async () => {
+    if (!isAuthConfigured) return null;
+    return getAppConfigRequest(authConfig);
+  }, [authConfig, isAuthConfigured]);
+
+  const saveAppConfig = useCallback(
+    async (payload) => {
+      if (!token) throw new Error('Chưa đăng nhập Super Admin.');
+      return saveAppConfigRequest(authConfig, token, payload);
+    },
+    [authConfig, token],
+  );
+
   const handleAuthError = useCallback(
     (err) => {
       if (isAuthErrorCode(err?.code || err?.message)) {
@@ -212,9 +232,11 @@ export function useAuth(showToast) {
   );
 
   return {
+    authConfig,
     isAuthConfigured,
     isAuthenticated,
     isAdmin,
+    isSuperAdmin,
     isLoggingIn,
     token,
     user,
@@ -225,6 +247,8 @@ export function useAuth(showToast) {
     listUsers,
     createUser,
     updateUserStatus,
+    fetchAppConfig,
+    saveAppConfig,
     handleAuthError,
   };
 }

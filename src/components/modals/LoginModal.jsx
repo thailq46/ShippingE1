@@ -530,9 +530,13 @@ export function LoginModal({open, auth, onClose, showToast}) {
                         <td>{u.displayName}</td>
                         <td>
                           <span
-                            className={`op-badge ${u.role === 'admin' ? 'op-badge-full' : 'op-badge-info'}`}
+                            className={`op-badge ${
+                              u.role === 'super_admin' || u.role === 'admin'
+                                ? 'op-badge-full'
+                                : 'op-badge-info'
+                            }`}
                           >
-                            {u.role}
+                            {u.role === 'super_admin' ? 'super_admin' : u.role}
                           </span>
                         </td>
                         <td>
@@ -543,7 +547,8 @@ export function LoginModal({open, auth, onClose, showToast}) {
                           </span>
                         </td>
                         <td style={{textAlign: 'center'}}>
-                          {u.username !== auth.user?.username ? (
+                          {u.username !== auth.user?.username &&
+                          (u.role !== 'super_admin' || auth.isSuperAdmin) ? (
                             <button
                               type="button"
                               className="btn btn-sm"

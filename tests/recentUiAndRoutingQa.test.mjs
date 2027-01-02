@@ -183,43 +183,38 @@ test('Quick-pick alias logic prepends, deduplicates case-insensitively, handles 
 });
 
 /* ============================================================================
- * 2. TYPOGRAPHY (INTER + JETBRAINS MONO) & WEIGHT HIERARCHY
+ * 2. TYPOGRAPHY (INTER UNIFIED) & WEIGHT HIERARCHY
  * ========================================================================== */
 
-test('package.json & main.jsx bundle Inter (400-800) and JetBrains Mono (400-700) without Be Vietnam Pro', () => {
+test('package.json & main.jsx bundle Inter (400-800) only without Be Vietnam Pro or JetBrains Mono', () => {
   const pkg = JSON.parse(readText('package.json'));
   const mainSrc = readText('src/main.jsx');
 
   assert.ok(pkg.dependencies['@fontsource/inter']);
-  assert.ok(pkg.dependencies['@fontsource/jetbrains-mono']);
   assert.doesNotMatch(mainSrc, /be-vietnam-pro/);
+  assert.doesNotMatch(mainSrc, /jetbrains-mono/);
 
   for (const w of [400, 500, 600, 700, 800]) {
     assert.match(mainSrc, new RegExp(`@fontsource/inter/latin-${w}\\.css`));
     assert.match(mainSrc, new RegExp(`@fontsource/inter/latin-ext-${w}\\.css`));
     assert.match(mainSrc, new RegExp(`@fontsource/inter/vietnamese-${w}\\.css`));
   }
-  for (const w of [400, 500, 600, 700]) {
-    assert.match(mainSrc, new RegExp(`@fontsource/jetbrains-mono/latin-${w}\\.css`));
-    assert.match(mainSrc, new RegExp(`@fontsource/jetbrains-mono/latin-ext-${w}\\.css`));
-    assert.match(mainSrc, new RegExp(`@fontsource/jetbrains-mono/vietnamese-${w}\\.css`));
-  }
 });
 
-test('Font tokens & CSS eliminate hardcoded ui-monospace and keep doc serif intact', () => {
+test('Font tokens & CSS map --font-mono to Inter and eliminate JetBrains Mono / ui-monospace', () => {
   const tokensCss = readText('src/styles/tokens.css');
   assert.match(tokensCss, /--font-sans:\s*'Inter'/s);
-  assert.match(tokensCss, /--font-mono:\s*'JetBrains Mono'/s);
+  assert.match(tokensCss, /--font-mono:\s*var\(--font-sans\);/);
   assert.match(tokensCss, /--font-doc:\s*'Times New Roman'/s);
 
   const styleDir = path.join(ROOT, 'src/styles');
   for (const file of fs.readdirSync(styleDir)) {
-    if (!file.endsWith('.css') || file === 'tokens.css') continue;
+    if (!file.endsWith('.css')) continue;
     const css = fs.readFileSync(path.join(styleDir, file), 'utf8');
     assert.doesNotMatch(
       css,
-      /ui-monospace/,
-      `${file} should use var(--font-mono) instead of hardcoded ui-monospace`,
+      /ui-monospace|JetBrains Mono/i,
+      `${file} should use Inter via var(--font-sans) / var(--font-mono)`,
     );
   }
 });

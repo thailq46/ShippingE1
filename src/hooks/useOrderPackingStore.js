@@ -32,23 +32,18 @@ import {
   DEFAULT_LEGACY_MODEL,
   normalizeModelRecord,
 } from '../utils/modelRegistryHelpers';
+import {DEFAULT_ORDER_PACKING_CONFIG} from '../config/appConfig';
 import { createSyncController } from '../utils/syncRaceGuard';
 
 const ENV_PACKING_SYNC_CONFIG = {
-  webAppUrl: String(import.meta.env.VITE_ORDER_PACKING_WEB_APP_URL || '').trim(),
-  apiKey: String(import.meta.env.VITE_ORDER_PACKING_API_KEY || '').trim(),
-  a1SheetName: String(import.meta.env.VITE_ORDER_PACKING_A1_SHEET || '').trim(),
-  planSheetName: String(import.meta.env.VITE_ORDER_PACKING_PLAN_SHEET || '').trim(),
+  webAppUrl: DEFAULT_ORDER_PACKING_CONFIG.webAppUrl,
+  apiKey: DEFAULT_ORDER_PACKING_CONFIG.apiKey,
+  a1SheetName: DEFAULT_ORDER_PACKING_CONFIG.a1SheetName,
+  planSheetName: DEFAULT_ORDER_PACKING_CONFIG.planSheetName,
 };
 
 const DEFAULT_PACKING_SYNC_CONFIG = {
-  webAppUrl: ENV_PACKING_SYNC_CONFIG.webAppUrl,
-  apiKey: ENV_PACKING_SYNC_CONFIG.apiKey,
-  a1SheetName: ENV_PACKING_SYNC_CONFIG.a1SheetName || 'A1',
-  planSheetName: ENV_PACKING_SYNC_CONFIG.planSheetName || 'Plan ship',
-  lastSyncedAt: '',
-  spreadsheetName: '',
-  disconnected: false,
+  ...DEFAULT_ORDER_PACKING_CONFIG,
 };
 
 function loadInitialSyncConfig() {

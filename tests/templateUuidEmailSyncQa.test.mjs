@@ -287,11 +287,11 @@ test('useTemplateManager, TemplateModal & App.jsx wire UUID IDs, duplicate auto-
   assert.match(dupSection, /syncStatus:\s*'synced'/);
   assert.match(dupSection, /Đã nhân bản & đồng bộ/);
 
-  // Admin-only Sync & Backup tab
-  assert.match(modalSrc, /isAdmin = false/);
-  assert.match(modalSrc, /if \(!isAdmin && activeTab === 'sync'\)/);
-  assert.match(modalSrc, /\{isAdmin && \(\s*<button[^>]*aria-selected=\{activeTab === 'sync'\}/s);
-  assert.match(modalSrc, /\{isAdmin && activeTab === 'sync' && \(/);
+  // Duplicate Sync & Backup tab consolidated into /settings; TemplateModal shows Super Admin shortcut only
+  assert.match(modalSrc, /isSuperAdmin = false/);
+  assert.doesNotMatch(modalSrc, /id="tmWebAppUrl"/);
+  assert.doesNotMatch(modalSrc, /id="tmApiKey"/);
+  assert.match(modalSrc, /\{isSuperAdmin && \([\s\S]*?onOpenSettings/);
 
   // Author defaults from logged-in user (no hardcoded Lê Quang Thái) & email shown in history
   assert.doesNotMatch(modalSrc, /syncConfig\.defaultAuthor \|\| 'Lê Quang Thái'/);
@@ -300,5 +300,6 @@ test('useTemplateManager, TemplateModal & App.jsx wire UUID IDs, duplicate auto-
   // App.jsx wires auth into useTemplateManager and TemplateModal
   assert.match(appSrc, /useTemplateManager\(notification\.showToast, auth\)/);
   assert.match(appSrc, /isAdmin=\{Boolean\(auth\.isAdmin\)\}/);
+  assert.match(appSrc, /isSuperAdmin=\{Boolean\(auth\.isSuperAdmin\)\}/);
   assert.match(appSrc, /currentUser=\{auth\.user\}/);
 });

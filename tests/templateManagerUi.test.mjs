@@ -6,16 +6,17 @@ import test from 'node:test';
 const ROOT = process.cwd();
 const readText = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 
-test('Native Edge/IE password reveal & clear icons are hidden globally and inside TemplateModal', () => {
+test('Native Edge/IE password reveal & clear icons are hidden globally and inside SettingsPage', () => {
   const tokensCss = readText('src/styles/tokens.css');
   const tmCss = readText('src/styles/template-manager.css');
-  const tmSrc = readText('src/components/modals/TemplateModal.jsx');
+  const settingsSrc = readText('src/pages/SettingsPage.jsx');
 
   assert.match(tokensCss, /input::-ms-reveal,\s*input::-ms-clear\s*\{[^}]*display:\s*none;/s);
   assert.match(tmCss, /\.tm-password-wrap input::-ms-reveal,\s*\.tm-password-wrap input::-ms-clear\s*\{[^}]*display:\s*none;/s);
   assert.match(tmCss, /\.tm-password-wrap input\s*\{[^}]*width:\s*100%;[^}]*padding-right:\s*40px;/s);
-  assert.match(tmSrc, /className="tm-eye-btn"/);
-  assert.match(tmSrc, /showApiKey \? 'Ẩn API Key' : 'Hiện API Key'/);
+  assert.match(settingsSrc, /className="tm-eye-btn"/);
+  assert.match(settingsSrc, /showTplKey \? 'Ẩn API Key' : 'Hiện API Key'/);
+  assert.match(settingsSrc, /showOpKey \? 'Ẩn API Key' : 'Hiện API Key'/);
 });
 
 test('Active template card highlights background, left accent bar, title, meta & version badge', () => {

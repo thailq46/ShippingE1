@@ -287,12 +287,16 @@ test('main.jsx imports confirm-dialog.css and wraps App in ConfirmProvider', () 
   assert.match(mainSrc, /<ConfirmProvider>\s*<App\s*\/>\s*<\/ConfirmProvider>/);
 });
 
-test('TemplateModal replaces both native confirms with useConfirm (replace JSON warning & delete family danger)', () => {
+test('TemplateModal & SettingsPage replace native confirms with useConfirm (replace JSON warning & delete family danger)', () => {
+  const settingsPageSrc = fs.readFileSync(
+    path.join(srcDir, 'pages/SettingsPage.jsx'),
+    'utf8',
+  );
   assert.match(templateModalSrc, /import\s*\{\s*useConfirm\s*\}\s*from\s*'\.\.\/common\/ConfirmDialog'/);
   assert.match(templateModalSrc, /import\s*\{\s*Modal\s*\}\s*from\s*'\.\.\/common\/Modal'/);
   assert.match(templateModalSrc, /const confirm = useConfirm\(\);/);
   assert.match(
-    templateModalSrc,
+    settingsPageSrc,
     /title:\s*'Thay thế toàn bộ mẫu biên bản\?'[\s\S]*?variant:\s*'warning'[\s\S]*?confirmText:\s*'Thay thế'/,
   );
   assert.match(
