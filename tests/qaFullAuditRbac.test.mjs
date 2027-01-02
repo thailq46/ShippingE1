@@ -520,6 +520,61 @@ test('SEC-BUG-012 [LOW]: LoginModal handleToggleUserStatus must ask confirmation
 
 // ==================== C. REAL TRUNK EXCEL FIXTURES & ERROR HANDLING ====================
 
+test('LIVE-BUG-4: templateStorage.loadSyncConfig falls back to .env defaults while preserving localStorage overrides & Header shows SA for SuperAdmin', () => {
+  const storageSrc = readText('src/services/templateStorage.js');
+  const start = storageSrc.indexOf('export function loadSyncConfig()');
+  const end = storageSrc.indexOf('export function saveSyncConfig(');
+  const fnSrc = storageSrc.slice(start, end).replace('export function ', 'function ');
+
+  const sandbox = {
+    DEFAULT_SYNC_CONFIG: {webAppUrl: '', apiKey: '', lastSyncedAt: '', defaultAuthor: 'Default'},
+    DEFAULT_TEMPLATE_SYNC_CONFIG: {webAppUrl: 'https://env.example/exec', apiKey: 'env-key'},
+    STORAGE_KEYS: {TEMPLATE_SYNC_CONFIG: 'k'},
+    window: {
+      localStorage: {
+        getItem: () => JSON.stringify({webAppUrl: '', apiKey: '', lastSyncedAt: 't1'}),
+      },
+    },
+    JSON,
+    Object,
+    String,
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(fnSrc, sandbox);
+
+  const fallback = sandbox.loadSyncConfig();
+  assert.equal(fallback.webAppUrl, 'https://env.example/exec');
+  assert.equal(fallback.apiKey, 'env-key');
+  assert.equal(fallback.lastSyncedAt, 't1');
+
+  sandbox.window.localStorage.getItem = () =>
+    JSON.stringify({webAppUrl: 'https://custom.example/exec', apiKey: 'custom-key'});
+  const override = sandbox.loadSyncConfig();
+  assert.equal(override.webAppUrl, 'https://custom.example/exec');
+  assert.equal(override.apiKey, 'custom-key');
+
+  const headerSrc = readText('src/components/layout/Header.jsx');
+  assert.match(headerSrc, /auth\.isSuperAdmin \? 'SA' : auth\.isAdmin \? 'A' : 'U'/);
+  assert.match(headerSrc, /auth\.isSuperAdmin \? 'Super Admin' : auth\.isAdmin \? 'Admin' : 'User'/);
+});
+
+test('LIVE-BUG-1 & LIVE-BUG-2: QuickActionsCard hides Cấu hình cột from non-Super-Admin & layout.css shows mobile close button cleanly', () => {
+  const qaSrc = readText('src/components/dashboard/QuickActionsCard.jsx');
+  const dashSrc = readText('src/pages/DashboardPage.jsx');
+  const appSrc = readText('src/App.jsx');
+  const layoutCss = readText('src/styles/layout.css');
+
+  assert.match(qaSrc, /isSuperAdmin\s*\?\s*\{label:\s*'Cấu hình cột'/);
+  assert.match(dashSrc, /isSuperAdmin=\{isSuperAdmin\}/);
+  assert.match(appSrc, /<DashboardPage[\s\S]*?isSuperAdmin=\{Boolean\(auth\.isSuperAdmin\)\}/);
+
+  const hideIdx = layoutCss.indexOf('.sidebar-mobile-close {');
+  const showIdx = layoutCss.indexOf('@media (max-width: 1024px)');
+  assert.ok(hideIdx > -1 && showIdx > hideIdx, 'layout.css mobile media query must come AFTER base display:none');
+  assert.match(layoutCss.slice(hideIdx, showIdx), /flex-shrink:\s*0;/);
+  assert.match(layoutCss.slice(showIdx), /\.sidebar-mobile-close\s*\{\s*display:\s*grid;/);
+});
+
 test('QA-TRUNK-01: All 3 shipment .xlsm files and Truck.xlsx in trunk/ parse cleanly without crashes', async () => {
   const truckBuf = fs.readFileSync(path.join(TRUNK_DIR, 'Truck.xlsx'));
   const truckRes = parseTruckInfoWorkbook(toArrayBuffer(truckBuf));

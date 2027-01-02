@@ -95,11 +95,11 @@ export function Header({
             <button
               type="button"
               className={`header-auth-chip${auth.isAdmin ? ' is-admin' : ''}`}
-              title={`Tài khoản ${auth.user?.displayName} (${auth.isAdmin ? 'Admin' : 'User'}) — Nhấn để quản lý hoặc đăng xuất`}
+              title={`Tài khoản ${auth.user?.displayName} (${auth.isSuperAdmin ? 'Super Admin' : auth.isAdmin ? 'Admin' : 'User'}) — Nhấn để quản lý hoặc đăng xuất`}
               onClick={onOpenLogin}
             >
               <span className="auth-role-dot" aria-hidden="true">
-                {auth.isAdmin ? 'A' : 'U'}
+                {auth.isSuperAdmin ? 'SA' : auth.isAdmin ? 'A' : 'U'}
               </span>
               <span className="header-avatar-name">
                 {auth.user?.displayName || auth.user?.username}

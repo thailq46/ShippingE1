@@ -748,7 +748,10 @@ export function OrderPackingPage({
   };
 
   const openNewA1Modal = () => {
-    setA1Form(EMPTY_A1_FORM);
+    setA1Form({
+      ...EMPTY_A1_FORM,
+      model: store.activeModel?.modelName || EMPTY_A1_FORM.model,
+    });
     setA1EditOriginal(null);
     setA1FormErrors({});
     setA1ShowExtraDims(false);

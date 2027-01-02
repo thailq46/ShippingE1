@@ -1,3 +1,4 @@
+import {DEFAULT_TEMPLATE_SYNC_CONFIG} from '../config/appConfig';
 import {DEFAULT_SYNC_CONFIG, STORAGE_KEYS} from '../constants/storageKeys';
 import {buildDefaultSeedData} from '../data/defaultTemplates';
 
@@ -242,16 +243,24 @@ export async function replaceAll(families, versions) {
 }
 
 export function loadSyncConfig() {
+  const envDefaults = {
+    ...DEFAULT_SYNC_CONFIG,
+    webAppUrl: DEFAULT_TEMPLATE_SYNC_CONFIG.webAppUrl || DEFAULT_SYNC_CONFIG.webAppUrl,
+    apiKey: DEFAULT_TEMPLATE_SYNC_CONFIG.apiKey || DEFAULT_SYNC_CONFIG.apiKey,
+  };
   try {
     const raw = window.localStorage.getItem(STORAGE_KEYS.TEMPLATE_SYNC_CONFIG);
-    if (!raw) return {...DEFAULT_SYNC_CONFIG};
+    if (!raw) return envDefaults;
     const parsed = JSON.parse(raw);
+    const obj = parsed && typeof parsed === 'object' ? parsed : {};
     return {
-      ...DEFAULT_SYNC_CONFIG,
-      ...(parsed && typeof parsed === 'object' ? parsed : {}),
+      ...envDefaults,
+      ...obj,
+      webAppUrl: String(obj.webAppUrl || '').trim() || envDefaults.webAppUrl,
+      apiKey: String(obj.apiKey || '').trim() || envDefaults.apiKey,
     };
   } catch {
-    return {...DEFAULT_SYNC_CONFIG};
+    return envDefaults;
   }
 }
 

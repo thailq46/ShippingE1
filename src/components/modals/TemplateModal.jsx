@@ -684,7 +684,7 @@ export function TemplateModal({
       setDraftSourceType('manual_edit');
       setParserWarnings([]);
       setParserStatus(null);
-      setActiveTab('history');
+      setActiveTab(isCreatingNew ? 'editor' : 'history');
     } finally {
       setIsSaving(false);
     }

@@ -207,6 +207,7 @@ export default function App() {
         {activeView === 'dashboard' ? (
           <DashboardPage
             stats={store.dashboardStats}
+            isSuperAdmin={Boolean(auth.isSuperAdmin)}
             onOpenDelivery={() => navigate('delivery')}
             onSelectCarrier={handleSelectCarrier}
             onOpenTrip={handleOpenTrip}
@@ -216,6 +217,7 @@ export default function App() {
             onOpenConfig={() =>
               auth.isSuperAdmin ? navigate('settings') : setConfigModalOpen(true)
             }
+            onOpenOrderPacking={() => navigate('orderPacking')}
           />
         ) : activeView === 'settings' ? (
           <SettingsPage

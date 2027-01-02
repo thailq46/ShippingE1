@@ -60,6 +60,7 @@ test('TemplateModal uses clean unsaved draft mode for + Thêm mẫu mới (no fa
   assert.match(modalSrc, /Hủy tạo mới/);
   assert.match(modalSrc, /isCreatingNew\s*\?\s*'Lưu & tạo v1'\s*:\s*`Lưu thành v\$\{nextVersionNumber\}`/);
   assert.match(modalSrc, /isCreatingNew\s*\?\s*await createFamilyWithVersion\(payload\)\s*:\s*await saveNewVersion\(/);
+  assert.match(modalSrc, /setActiveTab\(isCreatingNew \? 'editor' : 'history'\);/);
 
   // Uploading Excel auto-fills brand name & keywords for new/placeholder templates only
   assert.match(modalSrc, /const isPlaceholderName =\s*!draftName\.trim\(\) \|\| \/\^Hãng mới \\d\+\$\/i\.test\(draftName\.trim\(\)\);/);

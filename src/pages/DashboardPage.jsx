@@ -7,6 +7,7 @@ import {StatsGrid} from '../components/dashboard/StatsGrid';
 
 export function DashboardPage({
   stats,
+  isSuperAdmin = false,
   onOpenDelivery,
   onSelectCarrier,
   onOpenTrip,
@@ -14,6 +15,7 @@ export function DashboardPage({
   onQuickShipmentUpload,
   onOpenTemplates,
   onOpenConfig,
+  onOpenOrderPacking,
 }) {
   return (
     <section className="view-section active" aria-label="Dashboard">
@@ -37,10 +39,12 @@ export function DashboardPage({
             <CarrierRankingCard ranking={stats.ranking} />
             <QuickActionsCard
               templateCount={stats.templateCount}
+              isSuperAdmin={isSuperAdmin}
               onUploadTruck={onQuickTruckUpload}
               onUploadShipment={onQuickShipmentUpload}
               onOpenTemplates={onOpenTemplates}
               onOpenConfig={onOpenConfig}
+              onOpenOrderPacking={onOpenOrderPacking}
             />
           </div>
         </div>

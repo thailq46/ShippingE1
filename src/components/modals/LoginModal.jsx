@@ -583,7 +583,9 @@ export function LoginModal({open, auth, onClose, showToast}) {
                             </button>
                           ) : (
                             <span style={{fontSize: 11, color: 'var(--text-muted)'}}>
-                              Đang dùng
+                              {u.username === auth.user?.username
+                                ? 'Đang dùng'
+                                : 'Được bảo vệ'}
                             </span>
                           )}
                         </td>

@@ -1,11 +1,13 @@
-import {FilePlus2, FolderOpen, Settings, Upload} from 'lucide-react';
+import {FilePlus2, FolderOpen, PackageCheck, Settings, Upload} from 'lucide-react';
 
 export function QuickActionsCard({
   templateCount,
+  isSuperAdmin = false,
   onUploadTruck,
   onUploadShipment,
   onOpenTemplates,
   onOpenConfig,
+  onOpenOrderPacking,
 }) {
   const actions = [
     {label: 'Tải TRUCK INFO', Icon: Upload, onClick: onUploadTruck},
@@ -15,7 +17,13 @@ export function QuickActionsCard({
       Icon: FolderOpen,
       onClick: onOpenTemplates,
     },
-    {label: 'Cấu hình cột', Icon: Settings, onClick: onOpenConfig},
+    isSuperAdmin
+      ? {label: 'Cấu hình cột', Icon: Settings, onClick: onOpenConfig}
+      : {
+          label: 'Order Packing',
+          Icon: PackageCheck,
+          onClick: onOpenOrderPacking,
+        },
   ];
 
   return (
