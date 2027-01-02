@@ -911,43 +911,41 @@ export function TemplateModal({
                       Lịch sử phiên bản ({familyVersions.length})
                     </button>
                   )}
-                  {isSuperAdmin && (
-                    <div
-                      style={{
-                        marginLeft: 'auto',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 6,
-                        paddingBottom: 6,
-                      }}
+                  <div
+                    style={{
+                      marginLeft: 'auto',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      paddingBottom: 6,
+                    }}
+                  >
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={Boolean(syncBusy)}
+                      title="Đồng bộ mẫu biên bản với Google Sheets"
+                      onClick={syncNow}
                     >
+                      {syncBusy === 'sync' ? (
+                        <Loader2 size={13} className="tm-spin" />
+                      ) : (
+                        <RefreshCw size={13} />
+                      )}
+                      Đồng bộ
+                    </button>
+                    {isSuperAdmin && onOpenSettings && (
                       <button
                         type="button"
-                        className="btn btn-sm"
-                        disabled={Boolean(syncBusy)}
-                        title="Đồng bộ mẫu biên bản với Google Sheets"
-                        onClick={syncNow}
+                        className="btn btn-sm btn-soft"
+                        title="Mở Cài đặt hệ thống (/settings) để đổi URL, API Key & Sao lưu JSON"
+                        onClick={onOpenSettings}
                       >
-                        {syncBusy === 'sync' ? (
-                          <Loader2 size={13} className="tm-spin" />
-                        ) : (
-                          <RefreshCw size={13} />
-                        )}
-                        Đồng bộ
+                        <Settings size={13} />
+                        Cài đặt đồng bộ
                       </button>
-                      {onOpenSettings && (
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-soft"
-                          title="Mở Cài đặt hệ thống (/settings) để đổi URL, API Key & Sao lưu JSON"
-                          onClick={onOpenSettings}
-                        >
-                          <Settings size={13} />
-                          Cài đặt đồng bộ
-                        </button>
-                      )}
-                    </div>
-                  )}
+                    )}
+                  </div>
                 </div>
               </div>
 

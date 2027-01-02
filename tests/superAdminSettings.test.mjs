@@ -372,7 +372,7 @@ test('Centralized appConfig, SettingsPage, Sidebar, App, TemplateModal, and Orde
   // TemplateModal & OrderPackingPage deduplicated — no duplicate URL/API Key inputs!
   assert.doesNotMatch(modalSrc, /id="tmWebAppUrl"/);
   assert.doesNotMatch(modalSrc, /id="tmApiKey"/);
-  assert.match(modalSrc, /\{isSuperAdmin && \([\s\S]*?Cài đặt đồng bộ/);
+  assert.match(modalSrc, /\{isSuperAdmin && onOpenSettings && \([\s\S]*?Cài đặt đồng bộ/);
   assert.doesNotMatch(opSrc, /id="op-gs-url"/);
   assert.doesNotMatch(opSrc, /id="op-gs-key"/);
   assert.match(opSrc, /const openGsModal = \(\) => \{\s*if \(!auth\?\.isSuperAdmin\)/);

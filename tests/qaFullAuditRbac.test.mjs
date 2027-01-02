@@ -520,6 +520,17 @@ test('SEC-BUG-012 [LOW]: LoginModal handleToggleUserStatus must ask confirmation
 
 // ==================== C. REAL TRUNK EXCEL FIXTURES & ERROR HANDLING ====================
 
+test('TemplateModal exposes Đồng bộ button to everyone while gating Cài đặt đồng bộ to isSuperAdmin', () => {
+  const modalSrc = readText('src/components/modals/TemplateModal.jsx');
+  const syncIdx = modalSrc.indexOf('onClick={syncNow}');
+  const settingsIdx = modalSrc.indexOf('Cài đặt đồng bộ');
+  assert.ok(syncIdx > -1 && settingsIdx > syncIdx);
+  const beforeSync = modalSrc.slice(Math.max(0, syncIdx - 280), syncIdx);
+  assert.doesNotMatch(beforeSync, /isSuperAdmin &&/);
+  const beforeSettings = modalSrc.slice(Math.max(0, settingsIdx - 420), settingsIdx);
+  assert.match(beforeSettings, /isSuperAdmin && onOpenSettings &&/);
+});
+
 test('LIVE-BUG-4: templateStorage.loadSyncConfig falls back to .env defaults while preserving localStorage overrides & Header shows SA for SuperAdmin', () => {
   const storageSrc = readText('src/services/templateStorage.js');
   const start = storageSrc.indexOf('export function loadSyncConfig()');

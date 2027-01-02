@@ -291,7 +291,7 @@ test('useTemplateManager, TemplateModal & App.jsx wire UUID IDs, duplicate auto-
   assert.match(modalSrc, /isSuperAdmin = false/);
   assert.doesNotMatch(modalSrc, /id="tmWebAppUrl"/);
   assert.doesNotMatch(modalSrc, /id="tmApiKey"/);
-  assert.match(modalSrc, /\{isSuperAdmin && \([\s\S]*?onOpenSettings/);
+  assert.match(modalSrc, /\{isSuperAdmin && onOpenSettings && \([\s\S]*?onOpenSettings/);
 
   // Author defaults from logged-in user (no hardcoded Lê Quang Thái) & email shown in history
   assert.doesNotMatch(modalSrc, /syncConfig\.defaultAuthor \|\| 'Lê Quang Thái'/);

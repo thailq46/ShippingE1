@@ -560,7 +560,7 @@ test('TemplateModal gates delete button and sync tab by isAdmin while keeping cr
   // Duplicate sync tab removed — only Super Admin sees sync shortcut & link to /settings
   assert.doesNotMatch(modalSrc, /id="tmWebAppUrl"/);
   assert.doesNotMatch(modalSrc, /id="tmApiKey"/);
-  assert.match(modalSrc, /\{isSuperAdmin && \([\s\S]*?Cài đặt đồng bộ/);
+  assert.match(modalSrc, /\{isSuperAdmin && onOpenSettings && \([\s\S]*?Cài đặt đồng bộ/);
 
   // Create & Duplicate stay unconditionally visible
   const createBtnIdx = modalSrc.indexOf('Thêm mẫu mới');
