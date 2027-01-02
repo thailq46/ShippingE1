@@ -29,6 +29,7 @@ import {
   splitQtyIntoPallets,
 } from '../../services/orderPacking';
 import {Modal} from '../common/Modal';
+import {Select} from '../common/Select';
 
 const fmtNum = (n) => Number(n || 0).toLocaleString('en-US');
 
@@ -652,6 +653,27 @@ export function DcShipmentImportModal({
                       loadedFiles[0]?.mappedColumns?.[field.key];
                     const matchedHeader =
                       loadedFiles[0]?.mappedHeaders?.[field.key];
+                    const existingAliasSet = new Set(
+                      String(draftMapping.dcSource[field.key] || '')
+                        .split(/[,;|\n]/)
+                        .map((s) => s.trim().toLowerCase())
+                        .filter(Boolean),
+                    );
+                    const quickPickOptions = detectedHeadersFromFirstFile.map(
+                      (h) => {
+                        const isAdded = existingAliasSet.has(
+                          h.label.toLowerCase(),
+                        );
+                        return {
+                          value: `${h.col}::${h.label}`,
+                          code: h.col,
+                          text: h.label,
+                          label: `${h.col} — ${h.label}`,
+                          badge: isAdded ? 'Đã thêm' : '',
+                          disabled: isAdded,
+                        };
+                      },
+                    );
                     return (
                       <tr key={field.key}>
                         <td>
@@ -673,23 +695,24 @@ export function DcShipmentImportModal({
                         </td>
                         {detectedHeadersFromFirstFile.length > 0 && (
                           <td>
-                            <select
-                              className="op-dc-map-input"
+                            <Select
+                              size="compact"
+                              className="op-dc-col-picker-trigger"
+                              menuClassName="op-dc-col-picker-menu"
+                              menuMinWidth={280}
+                              searchable
+                              searchPlaceholder="Tìm tên hoặc ký tự cột..."
+                              placeholder="+ Thêm cột từ file…"
+                              ariaLabel={`Chọn nhanh cột file DC cho ${field.label}`}
                               value=""
-                              onChange={(e) => {
-                                appendHeaderToDraft(field.key, e.target.value);
+                              options={quickPickOptions}
+                              onChange={(val) => {
+                                const sepIdx = String(val || '').indexOf('::');
+                                const headerLabel =
+                                  sepIdx >= 0 ? val.slice(sepIdx + 2) : val;
+                                appendHeaderToDraft(field.key, headerLabel);
                               }}
-                            >
-                              <option value="">+ Thêm cột từ file…</option>
-                              {detectedHeadersFromFirstFile.map((h) => (
-                                <option
-                                  key={`${h.col}-${h.label}`}
-                                  value={h.label}
-                                >
-                                  {h.col}: {h.label}
-                                </option>
-                              ))}
-                            </select>
+                            />
                           </td>
                         )}
                         <td style={{textAlign: 'center'}}>

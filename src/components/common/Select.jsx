@@ -24,6 +24,7 @@ export function Select({
   searchPlaceholder = 'Tìm nhanh...',
   ariaLabel,
   menuMinWidth = 220,
+  menuClassName = '',
 }) {
   const triggerRef = useRef(null);
   const menuRef = useRef(null);
@@ -275,7 +276,7 @@ export function Select({
         createPortal(
           <div
             ref={menuRef}
-            className={`ui-select-menu${visible ? ' is-visible' : ''}`}
+            className={`ui-select-menu${visible ? ' is-visible' : ''}${menuClassName ? ` ${menuClassName}` : ''}`}
             style={{
               left: menuStyle.left,
               top: menuStyle.top,
