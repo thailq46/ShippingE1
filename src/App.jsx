@@ -282,7 +282,7 @@ export default function App() {
       />
 
       <ShipmentConfigModal
-        open={configModalOpen}
+        open={Boolean(configModalOpen && auth.isSuperAdmin)}
         config={store.columnConfig}
         disabled={store.isImportingShipment}
         onClose={() => setConfigModalOpen(false)}

@@ -33,7 +33,6 @@ import {
   normalizeModelRecord,
 } from '../utils/modelRegistryHelpers';
 import {DEFAULT_ORDER_PACKING_CONFIG} from '../config/appConfig';
-import {appLogger} from '../utils/logger';
 import { createModelDataCache } from '../utils/modelDataCache';
 import { createSyncController } from '../utils/syncRaceGuard';
 
@@ -497,7 +496,6 @@ export function useOrderPackingStore(showToast, auth) {
           );
           return savedNorm;
         } catch (err) {
-          appLogger.error('orderPacking:saveColumnMapping', err?.message || String(err), {modelKey: activeModel?.modelKey}, err);
           if (!handleAuthError?.(err)) {
             const msg = err?.message || String(err);
             showToast?.(`Lỗi lưu cấu hình cột: ${msg}`);
@@ -593,7 +591,6 @@ export function useOrderPackingStore(showToast, auth) {
         );
         return { ok: true, model: savedModel, models: nextList };
       } catch (err) {
-        appLogger.error('orderPacking:saveModel', err?.message || String(err), {mode: payload?.mode, modelKey: payload?.modelKey}, err);
         if (!handleAuthError?.(err)) {
           showToast?.(`Lỗi lưu Model: ${err?.message || err}`);
         }
@@ -630,7 +627,6 @@ export function useOrderPackingStore(showToast, auth) {
         );
         return true;
       } catch (err) {
-        appLogger.error('orderPacking:toggleModelStatus', err?.message || String(err), {modelKey, nextStatus}, err);
         if (!handleAuthError?.(err)) {
           showToast?.(`Lỗi cập nhật trạng thái Model: ${err?.message || err}`);
         }
@@ -845,17 +841,6 @@ export function useOrderPackingStore(showToast, auth) {
         }
         const msg = err?.message || String(err);
         console.error('OrderPacking Google Sheets sync error:', err);
-        appLogger.error(
-          'orderPacking:sync',
-          msg,
-          {
-            modelKey: token.modelKey,
-            code: err?.code,
-            silent: Boolean(silent),
-          },
-          err,
-        );
-        void appLogger.flush();
         setSyncStatus('error');
         setSyncError(msg);
         if (!silent) {

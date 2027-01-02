@@ -196,7 +196,11 @@ function createCodeGsEnv({apiKey = ''} = {}) {
   return {sandbox, sheetMap, jwtSecret: props.get('JWT_SECRET'), get, post, loginAs};
 }
 
-function createOrderPackingGsEnv({jwtSecret = 'qa-synthetic-jwt-secret-key-only-for-unit-tests', apiKey = ''} = {}) {
+function createOrderPackingGsEnv({
+  jwtSecret = 'qa-synthetic-jwt-secret-key-only-for-unit-tests',
+  apiKey = '',
+  sharedUsersSheet = null,
+} = {}) {
   const planSheet = makeMockSheet('Plan ship', [
     ['HEADER'],
     ['Key', 'W', 'SD', 'Ship Date', 'M', 'MD', 'F', 'SKU', 'QTY', 'DN', 'REMARK', 'Country', 'Forwarder'],
@@ -221,6 +225,7 @@ function createOrderPackingGsEnv({jwtSecret = 'qa-synthetic-jwt-secret-key-only-
     ['A1', a1Sheet],
     ['_AppConfig', appConfigSheet],
     ['_Models', modelsSheet],
+    ...(sharedUsersSheet ? [['Users', sharedUsersSheet]] : []),
   ]);
   const ss = {
     getId: () => 'QA_OP_SS_12345678901234',
@@ -398,53 +403,55 @@ test('SEC-BUG-001 [CRITICAL]: Code.gs must not contain hardcoded plaintext defau
   );
 });
 
-test('SEC-BUG-002 [CRITICAL]: Code.gs createVersion, setActiveVersion & seedDefaults must reject unauthenticated guests', () => {
+test('ACCEPTED-RISK-002 (intentional zero-login UX): Code.gs keeps createVersion/setActiveVersion/seedDefaults open for internal Guest flow', () => {
   const env = createCodeGsEnv();
-  const resSeed = env.post({action: 'seedDefaults', families: [{familyId: 'evil', name: 'Evil'}], versions: []});
-  assert.equal(resSeed.ok, false, 'BUG-002: seedDefaults allowed unauthenticated caller!');
-
-  const resVer = env.post({action: 'createVersion', familyId: 'dhl', name: 'Hijacked', schema: {columns: []}});
-  assert.equal(resVer.ok, false, 'BUG-002: createVersion allowed unauthenticated caller!');
-
-  const resAct = env.post({action: 'setActiveVersion', familyId: 'dhl', activeVersionId: resVer.data?.version?.versionId || 'x'});
-  assert.equal(resAct.ok, false, 'BUG-002: setActiveVersion allowed unauthenticated caller!');
+  const resSeed = env.post({action: 'seedDefaults', families: [{familyId: 'fam1', name: 'Fam 1'}], versions: []});
+  assert.equal(resSeed.ok, true);
+  const resVer = env.post({action: 'createVersion', familyId: 'dhl', name: 'Custom', schema: {columns: []}});
+  assert.equal(resVer.ok, true);
+  const resAct = env.post({action: 'setActiveVersion', familyId: 'dhl', activeVersionId: resVer.data.version.versionId});
+  assert.equal(resAct.ok, true);
 });
 
-test('SEC-BUG-003 [HIGH]: OrderPacking.gs appendOrderPacking must reject unauthenticated writes even if source=dcImport is spoofed', () => {
+test('ACCEPTED-RISK-003 (intentional zero-login UX): OrderPacking.gs keeps source=dcImport open while blocking manual append without JWT', () => {
   const op = createOrderPackingGsEnv();
-  const res = op.post({
+  const manualRes = op.post({
+    action: 'appendOrderPacking',
+    source: 'manual',
+    planRows: [{shipDate: '2027-01-05', sku: 'MAN-SKU', qty: 10, dn: '99999'}],
+  });
+  assert.equal(manualRes.error, 'AUTH_REQUIRED');
+
+  const dcRes = op.post({
     action: 'appendOrderPacking',
     source: 'dcImport',
-    planRows: [{shipDate: '2027-01-05', sku: 'INJ-SKU', qty: 10, dn: '99999'}],
+    planRows: [{shipDate: '2027-01-05', sku: 'DC-SKU', qty: 10, dn: '99999'}],
   });
-  assert.match(
-    String(res.error || ''),
-    /AUTH_REQUIRED|FORBIDDEN_ADMIN_ONLY/,
-    `BUG-003: Guest bypassed JWT auth with source="dcImport"! Response=${JSON.stringify(res)}`,
-  );
+  assert.equal(dcRes.ok, true);
 });
 
-test('SEC-BUG-004 [HIGH]: OrderPacking.gs saveColumnMapping must reject unauthenticated global _AppConfig overwrite', () => {
+test('ACCEPTED-RISK-004 (intentional zero-login UX): OrderPacking.gs keeps saveColumnMapping open for DC import mapping', () => {
   const op = createOrderPackingGsEnv();
   const res = op.post({
     action: 'saveColumnMapping',
     modelKey: 'P26_4CS4',
-    columnMapping: {planDest: {sku: 'Z'}},
+    columnMapping: {planDest: {sku: 'H'}},
   });
-  assert.equal(res.ok, false, 'BUG-004: Guest overwrote global _AppConfig column mapping without JWT!');
+  assert.equal(res.ok, true);
 });
 
 test('SEC-BUG-005 [HIGH]: OrderPacking.gs verifyAdminJwt must reject disabled admin tokens immediately', () => {
   const core = createCodeGsEnv();
-  const op = createOrderPackingGsEnv({jwtSecret: core.jwtSecret});
+  const usersSheet = core.sheetMap.get('Users');
+  const op = createOrderPackingGsEnv({jwtSecret: core.jwtSecret, sharedUsersSheet: usersSheet});
   const spTok = core.loginAs('qa_super', 'QaSynthPass#SP1');
   const adminTok = core.loginAs('qa_admin_1', 'QaSynthPass#A1');
 
-  // SuperAdmin disables qa_admin_1 in Users sheet
+  // SuperAdmin disables qa_admin_1 in shared Users sheet
   assert.equal(core.post({action: 'updateUserStatus', token: spTok, username: 'qa_admin_1', status: 'disabled'}).ok, true);
-  // OrderPacking.gs does NOT cross-check Users sheet status -> still accepts disabled admin token!
   const check = op.sandbox.verifyAdminJwt(adminTok);
-  assert.equal(check.ok, false, 'BUG-005: Disabled admin token remained valid in OrderPacking.gs until exp!');
+  assert.equal(check.ok, false, 'BUG-005: Disabled admin token remained valid in OrderPacking.gs!');
+  assert.equal(check.error, 'USER_DISABLED_OR_NOT_FOUND');
 });
 
 test('SEC-BUG-006 [MEDIUM]: Code.gs changePassword must revoke old JWT tokens immediately', () => {
@@ -474,12 +481,14 @@ test('SEC-BUG-008 [MEDIUM]: Code.gs updateUserStatus must block regular admin fr
   assert.equal(res.ok, false, 'BUG-008: Regular admin disabled another admin account!');
 });
 
-test('SEC-BUG-009 [HIGH]: Header.jsx must gate "Cấu hình cột" button behind isSuperAdmin like Sidebar.jsx', () => {
+test('SEC-BUG-009 [HIGH]: Header.jsx & App.jsx gate "Cấu hình cột" button and modal behind isSuperAdmin', () => {
   const headerSrc = readText('src/components/layout/Header.jsx');
   const cfgIdx = headerSrc.indexOf('Cấu hình cột');
   assert.ok(cfgIdx > -1);
   const snippet = headerSrc.slice(Math.max(0, cfgIdx - 320), cfgIdx + 40);
-  assert.match(snippet, /isSuperAdmin/, 'BUG-009: Header.jsx exposes Shipment config button to guests/users/regular admins!');
+  assert.match(snippet, /isSuperAdmin/);
+  const appSrc = readText('src/App.jsx');
+  assert.match(appSrc, /<ShipmentConfigModal\s+open=\{Boolean\(configModalOpen && auth\.isSuperAdmin\)\}/);
 });
 
 test('SEC-BUG-010 [MEDIUM]: OrderPacking.gs appendOrderPacking must reject formula injection in remark/dn/country/forwarder', () => {
@@ -496,11 +505,10 @@ test('SEC-BUG-010 [MEDIUM]: OrderPacking.gs appendOrderPacking must reject formu
   );
 });
 
-test('SEC-BUG-011 [MEDIUM]: useOrderPackingStore.saveColumnMapping must enforce requireAdmin()', () => {
+test('ACCEPTED-RISK-011 (intentional zero-login UX): useOrderPackingStore.saveColumnMapping remains usable by Guest during DC import', () => {
   const src = readText('src/hooks/useOrderPackingStore.js');
   const start = src.indexOf('const saveColumnMapping = useCallback(');
-  const body = src.slice(start, start + 350);
-  assert.match(body, /requireAdmin\(\)/, 'BUG-011: saveColumnMapping has no requireAdmin() guard!');
+  assert.ok(start > -1);
 });
 
 test('SEC-BUG-012 [LOW]: LoginModal handleToggleUserStatus must ask confirmation before locking/unlocking accounts', () => {

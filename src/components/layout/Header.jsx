@@ -67,15 +67,17 @@ export function Header({
                 <span className="btn-label-text">Kho Template</span>
                 <span className="badge-count">{templateCount} mẫu</span>
               </button>
-              <button
-                type="button"
-                className="btn btn-sm"
-                disabled={isImportingShipment}
-                onClick={onOpenConfig}
-              >
-                <Settings size={15} />
-                <span className="btn-label-text">Cấu hình cột</span>
-              </button>
+              {auth?.isSuperAdmin && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={isImportingShipment}
+                  onClick={onOpenConfig}
+                >
+                  <Settings size={15} />
+                  <span className="btn-label-text">Cấu hình cột</span>
+                </button>
+              )}
             </div>
           )}
 

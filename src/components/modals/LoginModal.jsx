@@ -13,6 +13,7 @@ import {
   Users,
 } from 'lucide-react';
 import {useEffect, useLayoutEffect, useRef, useState} from 'react';
+import {useConfirm} from '../common/ConfirmDialog';
 import {Modal} from '../common/Modal';
 import {Select} from '../common/Select';
 
@@ -29,7 +30,9 @@ export function formatRemainingTime(totalSec) {
 }
 
 export function LoginModal({open, auth, onClose, showToast}) {
+  const confirm = useConfirm();
   const [tab, setTab] = useState('account'); // 'account' | 'password' | 'users'
+  const [togglingUsername, setTogglingUsername] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPwd, setShowPwd] = useState(false);
@@ -180,7 +183,22 @@ export function LoginModal({open, auth, onClose, showToast}) {
   };
 
   const handleToggleUserStatus = async (targetUser) => {
-    const nextStatus = targetUser.status === 'active' ? 'disabled' : 'active';
+    if (togglingUsername) return;
+    const isDisabling = targetUser.status === 'active';
+    const nextStatus = isDisabling ? 'disabled' : 'active';
+    const ok = await confirm({
+      title: isDisabling
+        ? `Khóa tài khoản "${targetUser.username}"?`
+        : `Mở khóa tài khoản "${targetUser.username}"?`,
+      message: isDisabling
+        ? 'Tài khoản này sẽ không thể đăng nhập hoặc thực hiện thao tác quản trị cho đến khi được mở khóa.'
+        : 'Tài khoản này sẽ được phép đăng nhập và hoạt động trở lại.',
+      variant: isDisabling ? 'danger' : 'warning',
+      confirmText: isDisabling ? 'Khóa tài khoản' : 'Mở khóa',
+      cancelText: 'Hủy',
+    });
+    if (!ok) return;
+    setTogglingUsername(targetUser.username);
     try {
       await auth.updateUserStatus({
         username: targetUser.username,
@@ -197,6 +215,8 @@ export function LoginModal({open, auth, onClose, showToast}) {
     } catch (err) {
       showToast?.(err.message);
       auth.handleAuthError(err);
+    } finally {
+      setTogglingUsername('');
     }
   };
 
@@ -552,9 +572,14 @@ export function LoginModal({open, auth, onClose, showToast}) {
                             <button
                               type="button"
                               className="btn btn-sm"
+                              disabled={togglingUsername === u.username}
                               onClick={() => handleToggleUserStatus(u)}
                             >
-                              {u.status === 'active' ? 'Khóa' : 'Mở khóa'}
+                              {togglingUsername === u.username
+                                ? '...'
+                                : u.status === 'active'
+                                  ? 'Khóa'
+                                  : 'Mở khóa'}
                             </button>
                           ) : (
                             <span style={{fontSize: 11, color: 'var(--text-muted)'}}>

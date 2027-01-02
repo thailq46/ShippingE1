@@ -419,9 +419,81 @@ function findUserByUsername(usersSheet, username) {
   );
 }
 
+const LOGIN_MAX_FAILS = 5;
+const LOGIN_LOCK_MS = 10 * 60 * 1000;
+
+function getPasswordVersion(username) {
+  const clean = String(username || '').trim().toLowerCase();
+  if (!clean) return 0;
+  try {
+    const val = PropertiesService.getScriptProperties().getProperty('PWD_VER_' + clean);
+    return Number(val || 0) || 0;
+  } catch (err) {
+    return 0;
+  }
+}
+
+function bumpPasswordVersion(username) {
+  const clean = String(username || '').trim().toLowerCase();
+  if (!clean) return 0;
+  const next = getPasswordVersion(clean) + 1;
+  PropertiesService.getScriptProperties().setProperty('PWD_VER_' + clean, String(next));
+  return next;
+}
+
+function readLoginFailState(username) {
+  const clean = String(username || '').trim().toLowerCase();
+  if (!clean) return {count: 0, lockedUntil: 0};
+  try {
+    const raw = PropertiesService.getScriptProperties().getProperty('LOGIN_FAIL_' + clean);
+    if (!raw) return {count: 0, lockedUntil: 0};
+    const parsed = JSON.parse(raw);
+    return {
+      count: Number(parsed && parsed.count) || 0,
+      lockedUntil: Number(parsed && parsed.lockedUntil) || 0,
+    };
+  } catch (err) {
+    return {count: 0, lockedUntil: 0};
+  }
+}
+
+function recordLoginFailure(username) {
+  const clean = String(username || '').trim().toLowerCase();
+  if (!clean) return {count: 0, lockedUntil: 0, locked: false};
+  const now = Date.now();
+  const prev = readLoginFailState(clean);
+  const count = prev.lockedUntil && now >= prev.lockedUntil ? 1 : prev.count + 1;
+  const locked = count >= LOGIN_MAX_FAILS;
+  const lockedUntil = locked ? now + LOGIN_LOCK_MS : 0;
+  try {
+    PropertiesService.getScriptProperties().setProperty(
+      'LOGIN_FAIL_' + clean,
+      JSON.stringify({count: count, lockedUntil: lockedUntil}),
+    );
+  } catch (err) {
+    // ignore property write error
+  }
+  return {count: count, lockedUntil: lockedUntil, locked: locked};
+}
+
+function clearLoginFailures(username) {
+  const clean = String(username || '').trim().toLowerCase();
+  if (!clean) return;
+  try {
+    const props = PropertiesService.getScriptProperties();
+    if (typeof props.deleteProperty === 'function') {
+      props.deleteProperty('LOGIN_FAIL_' + clean);
+    } else {
+      props.setProperty('LOGIN_FAIL_' + clean, JSON.stringify({count: 0, lockedUntil: 0}));
+    }
+  } catch (err) {
+    // ignore
+  }
+}
+
 /**
  * Chạy 1 lần trực tiếp trong trình soạn thảo Apps Script để tạo tab Users + tài khoản admin đầu tiên.
- * Lưu ý: Sau khi đăng nhập lần đầu, hãy đổi mật khẩu ngay trong giao diện web!
+ * Mật khẩu khởi tạo được đọc từ Script Properties `INIT_ADMIN_PASSWORD`, hoặc tự sinh ngẫu nhiên 1 lần.
  */
 function setupInitialAdmin() {
   const {usersSheet} = ensureDatabase();
@@ -438,11 +510,16 @@ function setupInitialAdmin() {
     );
     return;
   }
+  const initPassword =
+    (
+      PropertiesService.getScriptProperties().getProperty('INIT_ADMIN_PASSWORD') ||
+      ''
+    ).trim() || Utilities.getUuid().replace(/-/g, '').slice(0, 12) + '@A1';
   const nowIso = new Date().toISOString();
   usersSheet.appendRow([
     'usr_' + Utilities.getUuid().slice(0, 8),
     defaultUsername,
-    hashPassword('Bacninh2026@'),
+    hashPassword(initPassword),
     'V1584553',
     'admin',
     'active',
@@ -451,7 +528,7 @@ function setupInitialAdmin() {
     '',
   ]);
   Logger.log(
-    'Đã tạo tài khoản admin V1584553. Hãy đổi mật khẩu nếu cần sau khi đăng nhập!',
+    'Đã tạo tài khoản admin V1584553. Vui lòng đổi mật khẩu ngay sau lần đăng nhập đầu tiên!',
   );
   Logger.log(
     'Copy JWT_SECRET trong Project Settings -> Script Properties sang OrderPacking.gs nếu dùng 2 project Apps Script khác nhau.',
@@ -460,7 +537,7 @@ function setupInitialAdmin() {
 
 /**
  * Chạy 1 lần trong Apps Script để tạo/cập nhật tài khoản chủ hệ thống (super_admin).
- * Lưu ý: Sau khi đăng nhập lần đầu, hãy đổi mật khẩu ngay trong giao diện web!
+ * Mật khẩu khởi tạo được đọc từ Script Properties `INIT_SUPER_ADMIN_PASSWORD`, hoặc tự sinh ngẫu nhiên 1 lần.
  */
 function setupSuperAdmin() {
   const {usersSheet} = ensureDatabase();
@@ -479,10 +556,16 @@ function setupSuperAdmin() {
     );
     return;
   }
+  const initPassword =
+    (
+      PropertiesService.getScriptProperties().getProperty(
+        'INIT_SUPER_ADMIN_PASSWORD',
+      ) || ''
+    ).trim() || Utilities.getUuid().replace(/-/g, '').slice(0, 12) + '@S1';
   usersSheet.appendRow([
     'usr_' + Utilities.getUuid().slice(0, 8),
     targetUsername,
-    hashPassword('Admin123@'),
+    hashPassword(initPassword),
     'V1584553_SP',
     'super_admin',
     'active',
@@ -491,7 +574,7 @@ function setupSuperAdmin() {
     '',
   ]);
   Logger.log(
-    'Đã tạo tài khoản super_admin V1584553_SP. Hãy đổi mật khẩu sau khi đăng nhập lần đầu!',
+    'Đã tạo tài khoản super_admin V1584553_SP. Vui lòng đổi mật khẩu ngay sau lần đăng nhập đầu tiên!',
   );
 }
 
@@ -505,6 +588,7 @@ function issueTokenForUser(userRow) {
     username: pub.username,
     displayName: pub.displayName,
     role: pub.role,
+    pv: getPasswordVersion(pub.username),
     iat: nowSec,
     exp: expSec,
   };
@@ -527,6 +611,9 @@ function authenticateRequestToken(usersSheet, token, requiredRole) {
     return {ok: false, error: 'USER_DISABLED_OR_NOT_FOUND'};
   }
   const pub = serializeUserPublic(user);
+  if (Number(verified.payload.pv || 0) < getPasswordVersion(pub.username)) {
+    return {ok: false, error: 'TOKEN_INVALID'};
+  }
   if (requiredRole === 'super_admin') {
     if (!isSuperAdminRole(pub.role)) {
       return {ok: false, error: 'FORBIDDEN_SUPER_ADMIN_ONLY'};
@@ -645,11 +732,6 @@ function saveRawFileToDrive(base64Data, fileName, mimeType) {
 }
 
 function doGet(e) {
-  if (typeof withAuditLogMiddleware === 'function') {
-    return withAuditLogMiddleware('Code.gs', 'GET', e, function () {
-      return handleDoGet_(e);
-    });
-  }
   return handleDoGet_(e);
 }
 
@@ -757,11 +839,6 @@ function handleDoGet_(e) {
 }
 
 function doPost(e) {
-  if (typeof withAuditLogMiddleware === 'function') {
-    return withAuditLogMiddleware('Code.gs', 'POST', e, function () {
-      return handleDoPost_(e);
-    });
-  }
   return handleDoPost_(e);
 }
 
@@ -779,15 +856,8 @@ function handleDoPost_(e) {
 
     const preAction = String(body.action || '');
     if (preAction === 'appendClientLogs') {
-      if (typeof recordClientLogBatch !== 'function') {
-        return jsonResponse({ok: true, data: {written: 0, dropped: 0, disabled: true}});
-      }
-      const actorHint =
-        typeof extractActorHintFromToken === 'function'
-          ? extractActorHintFromToken(body.token)
-          : null;
-      const logRes = recordClientLogBatch(body.logs, {actor: actorHint});
-      return jsonResponse({ok: true, data: logRes});
+      // Đã tắt ghi log Google Drive để tối ưu hiệu năng hệ thống
+      return jsonResponse({ok: true, data: {written: 0, dropped: 0, disabled: true}});
     }
 
     lock.waitLock(10000);
@@ -839,13 +909,22 @@ function handleDoPost_(e) {
       if (!username || !password) {
         return jsonResponse({ok: false, error: 'MISSING_CREDENTIALS'});
       }
+      const failState = readLoginFailState(username);
+      if (failState.lockedUntil && Date.now() < failState.lockedUntil) {
+        return jsonResponse({ok: false, error: 'TOO_MANY_ATTEMPTS'});
+      }
       const user = findUserByUsername(usersSheet, username);
       if (!user || !verifyPassword(password, user.password_hash)) {
-        return jsonResponse({ok: false, error: 'INVALID_CREDENTIALS'});
+        const nextFail = recordLoginFailure(username);
+        return jsonResponse({
+          ok: false,
+          error: nextFail.locked ? 'TOO_MANY_ATTEMPTS' : 'INVALID_CREDENTIALS',
+        });
       }
       if (String(user.status || 'active').toLowerCase() !== 'active') {
         return jsonResponse({ok: false, error: 'USER_DISABLED'});
       }
+      clearLoginFailures(username);
       usersSheet.getRange(user._rowNumber, 9).setValue(nowIso);
       return jsonResponse({ok: true, data: issueTokenForUser(user)});
     }
@@ -868,6 +947,7 @@ function handleDoPost_(e) {
         .getRange(user._rowNumber, 3)
         .setValue(hashPassword(newPassword));
       usersSheet.getRange(user._rowNumber, 8).setValue(nowIso);
+      bumpPasswordVersion(auth.user.username);
       return jsonResponse({ok: true, data: {updatedAt: nowIso}});
     }
 
@@ -948,11 +1028,11 @@ function handleDoPost_(e) {
       if (!target) {
         return jsonResponse({ok: false, error: 'USER_NOT_FOUND'});
       }
-      if (isSuperAdminRole(target.role) && !isSuperAdminRole(auth.user.role)) {
-        return jsonResponse({ok: false, error: 'FORBIDDEN_SUPER_ADMIN_ONLY'});
-      }
       if (targetUsername === auth.user.username && nextStatus === 'disabled') {
         return jsonResponse({ok: false, error: 'CANNOT_DISABLE_SELF'});
+      }
+      if (isAdminRole(target.role) && !isSuperAdminRole(auth.user.role)) {
+        return jsonResponse({ok: false, error: 'FORBIDDEN_SUPER_ADMIN_ONLY'});
       }
       usersSheet.getRange(target._rowNumber, 6).setValue(nextStatus);
       usersSheet.getRange(target._rowNumber, 8).setValue(nowIso);

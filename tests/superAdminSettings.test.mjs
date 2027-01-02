@@ -58,7 +58,10 @@ function makeMockSheet(name, initialRows = []) {
 
 function createCodeGsEnv() {
   const code = readText('apps-script/Code.gs');
-  const props = new Map([['JWT_SECRET', 'super-admin-test-secret-key-xyz']]);
+  const props = new Map([
+    ['JWT_SECRET', 'super-admin-test-secret-key-xyz'],
+    ['INIT_SUPER_ADMIN_PASSWORD', 'SynthSuperPass#1'],
+  ]);
   const sheetMap = new Map();
   const ss = {
     getName: () => 'SHIPPING[G]',
@@ -145,7 +148,7 @@ function signTestJwt(payload, secret) {
   return `${header}.${body}.${sig}`;
 }
 
-test('setupSuperAdmin creates V1584553_SP with Admin123@ & role super_admin idempotently', () => {
+test('setupSuperAdmin creates V1584553_SP from INIT_SUPER_ADMIN_PASSWORD & role super_admin idempotently', () => {
   const env = createCodeGsEnv();
   env.sandbox.setupSuperAdmin();
   // Calling twice must not duplicate rows
@@ -158,11 +161,11 @@ test('setupSuperAdmin creates V1584553_SP with Admin123@ & role super_admin idem
   assert.equal(usersData[1][4], 'super_admin');
   assert.equal(usersData[1][5], 'active');
 
-  // Login works with exact password & case-insensitive username
+  // Login works with Script Property password & case-insensitive username
   const loginRes = env.post({
     action: 'login',
     username: 'V1584553_SP',
-    password: 'Admin123@',
+    password: 'SynthSuperPass#1',
   });
   assert.equal(loginRes.ok, true);
   assert.equal(loginRes.data.user.role, 'super_admin');
@@ -175,7 +178,7 @@ test('Code.gs protects saveAppConfig and super_admin accounts strictly while all
   const spToken = env.post({
     action: 'login',
     username: 'v1584553_sp',
-    password: 'Admin123@',
+    password: 'SynthSuperPass#1',
   }).data.token;
 
   // Super Admin creates a regular admin and regular user

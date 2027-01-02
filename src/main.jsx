@@ -16,7 +16,6 @@ import '@fontsource/inter/vietnamese-800.css';
 import {StrictMode} from 'react';
 import {createRoot} from 'react-dom/client';
 import App from './App.jsx';
-import {appLogger} from './utils/logger.js';
 import {ConfirmProvider} from './components/common/ConfirmDialog.jsx';
 import {NotificationProvider} from './components/common/Notification.jsx';
 import './styles/auth.css';
@@ -33,8 +32,6 @@ import './styles/order-packing.css';
 import './styles/settings.css';
 import './styles/template-manager.css';
 import './styles/tokens.css';
-
-appLogger.installGlobalHandlers();
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>

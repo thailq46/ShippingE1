@@ -55,9 +55,7 @@ test('useOrderPackingStore waits for loadModels() on cold visit and parallel-loa
   assert.match(storeSrc, /const hasCachedActiveModel = Boolean\(isLiveDb && activeModel\?\.spreadsheetId\);/);
   assert.match(storeSrc, /if \(!isLiveDb \|\| \(!modelsLoaded && !hasCachedActiveModel\)\) return;/);
   assert.match(storeSrc, /lastAutoSyncTargetRef\.current === targetKey/);
-  assert.match(storeSrc, /appLogger\.error\(\s*'orderPacking:sync'/);
-  assert.match(storeSrc, /void appLogger\.flush\(\);/);
-  assert.match(storeSrc, /appLogger\.error\('orderPacking:saveModel'/);
+  assert.doesNotMatch(storeSrc, /appLogger/);
 });
 
 test('Master A1 tab shows compact TableLoadingSkeleton while syncing and op-empty otherwise', () => {

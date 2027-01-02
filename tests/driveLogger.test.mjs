@@ -629,9 +629,11 @@ test('DriveLogger cleanupOldLogFiles removes expired JSONL files and empty month
   assert.equal(curMonth._trashed, false);
 });
 
-test('Code.gs + DriveLogger.gs integration automatically audits login (redacted) and accepts appendClientLogs', () => {
-  const {sandbox, drive} = createGasEnv({withCodeGs: true});
-  sandbox.sandbox?.setupSuperAdmin?.();
+test('Code.gs disables Drive audit logging on login & appendClientLogs returns disabled no-op', () => {
+  const {sandbox, drive} = createGasEnv({
+    withCodeGs: true,
+    propsInit: {INIT_SUPER_ADMIN_PASSWORD: 'SynthLoggerPass#1'},
+  });
   sandbox.setupSuperAdmin();
 
   const loginRes = JSON.parse(
@@ -641,7 +643,7 @@ test('Code.gs + DriveLogger.gs integration automatically audits login (redacted)
           contents: JSON.stringify({
             action: 'login',
             username: 'v1584553_sp',
-            password: 'Admin123@',
+            password: 'SynthLoggerPass#1',
           }),
         },
       })
@@ -665,26 +667,9 @@ test('Code.gs + DriveLogger.gs integration automatically audits login (redacted)
       .getContent(),
   );
   assert.equal(clientRes.ok, true);
-  assert.equal(clientRes.data.written, 1);
-
-  const files = drive.readAllJsonlFiles();
-  const entries = Object.values(files)
-    .join('\n')
-    .trim()
-    .split('\n')
-    .map((l) => JSON.parse(l));
-
-  // Should contain setup/login + client log (NOT appendClientLogs itself!)
-  const loginLog = entries.find((e) => e.action === 'POST:login');
-  assert.ok(loginLog);
-  assert.equal(loginLog.meta.password, '[REDACTED]');
-  assert.equal(
-    entries.some((e) => e.action === 'POST:appendClientLogs'),
-    false,
-  );
-  assert.ok(
-    entries.some((e) => e.source === 'frontend' && e.action === 'ui:test'),
-  );
+  assert.equal(clientRes.data.written, 0);
+  assert.equal(clientRes.data.disabled, true);
+  assert.equal(Object.keys(drive.readAllJsonlFiles()).length, 0);
 });
 
 // ==================== FRONTEND src/utils/logger.js TESTS ====================
@@ -794,21 +779,21 @@ test('Frontend createLogger batches, enforces ring-buffer cap, uses text/plain, 
   assert.match(globalCss, /\.app-footer\s*\{[^}]*margin-top:\s*auto;[^}]*flex-shrink:\s*0;/s);
 });
 
-test('Code.gs, OrderPacking.gs, and main.jsx wire logger middleware safely', () => {
-  assert.match(
+test('Code.gs, OrderPacking.gs, main.jsx, and useOrderPackingStore have active runtime logging disabled', () => {
+  assert.doesNotMatch(
     readText('apps-script/Code.gs'),
-    /typeof withAuditLogMiddleware === 'function'/,
+    /withAuditLogMiddleware/,
   );
-  assert.match(
-    readText('apps-script/Code.gs'),
-    /preAction === 'appendClientLogs'/,
-  );
-  assert.match(
+  assert.doesNotMatch(
     readText('apps-script/OrderPacking.gs'),
-    /typeof withAuditLogMiddleware === 'function'/,
+    /withAuditLogMiddleware/,
   );
-  assert.match(
+  assert.doesNotMatch(
     readText('src/main.jsx'),
     /appLogger\.installGlobalHandlers\(\)/,
+  );
+  assert.doesNotMatch(
+    readText('src/hooks/useOrderPackingStore.js'),
+    /appLogger/,
   );
 });

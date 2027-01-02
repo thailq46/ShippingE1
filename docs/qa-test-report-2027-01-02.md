@@ -237,3 +237,39 @@ node --test $existing
 2. **Cao (`P1`):** `BUG-003` (`appendOrderPacking` bỏ bypass `source:'dcImport'`), `BUG-004` + `BUG-011` (bảo vệ `saveColumnMapping`), `BUG-005` (`OrderPacking.gs` check user bị khóa), `BUG-009` (ẩn nút `Cấu hình cột` trên `Header.jsx`).
 3. **Trung bình (`P2`):** `BUG-006` (thu hồi JWT khi đổi MK), `BUG-007` (rate-limit login), `BUG-008` (chặn `admin` khóa ngang cấp), `BUG-010` (chống formula injection toàn bộ field), `STATIC-02` (chuyển `verifyToken` sang `POST`), `STATIC-03` (khóa `inspectSpreadsheet`).
 4. **Thấp (`P3`):** `BUG-012` (confirm khi khóa tài khoản + chống double-click), `STATIC-01` (cảnh báo khi `API_KEY` trống), `STATIC-04` (giảm thông tin `ping`), `STATIC-05` (giới hạn số dòng `appendOrderPacking`), `STATIC-06` (key stretching cho `hashPassword`).
+
+---
+
+## 7. Cập nhật sau khi khắc phục (2027-01-02)
+
+Theo yêu cầu chủ dự án (giữ mô hình **Guest dùng không cần đăng nhập**, chỉ `admin` / `super_admin` cần quyền cho thao tác xóa/sửa/cấu hình quan trọng, và **tắt toàn bộ việc ghi logs Google Drive** để nhẹ & nhanh hơn), các hạng mục sau đã được xử lý và kiểm chứng lại bằng unit test:
+
+### Các bug đã sửa (`FIXED` — `PASS`)
+
+| Bug ID | Mức độ | File đã sửa | Nội dung khắc phục | Trạng thái |
+|---|---|---|---|---|
+| `BUG-001` | `Critical` | `apps-script/Code.gs` | Xóa mật khẩu mặc định hardcode trong `setupInitialAdmin()` & `setupSuperAdmin()`; đọc từ `Script Properties` (`INIT_ADMIN_PASSWORD`, `INIT_SUPER_ADMIN_PASSWORD`) hoặc tự sinh ngẫu nhiên 1 lần. | **FIXED & PASS** |
+| `BUG-005` | `High` | `apps-script/OrderPacking.gs` | `verifyAdminJwt()` đối chiếu trạng thái `active` và `role` từ tab `Users` của DB chung (cache 30s bằng `CacheService`) + kiểm tra `PWD_VER_<username>` → chặn ngay `admin` vừa bị khóa/hạ quyền. | **FIXED & PASS** |
+| `BUG-006` | `Medium` | `apps-script/Code.gs` | Thêm bộ đếm phiên bản mật khẩu `pv` (`PWD_VER_<username>` trong `PropertiesService`). Đổi mật khẩu sẽ tăng `pv`, tự động thu hồi toàn bộ JWT cũ ngay lập tức (kể cả trong cùng 1 giây). | **FIXED & PASS** |
+| `BUG-007` | `Medium` | `apps-script/Code.gs`, `src/services/authService.js` | Thêm rate-limit đăng nhập (`LOGIN_MAX_FAILS = 5`, khóa tạm `10 phút`, trả `TOO_MANY_ATTEMPTS` kèm thông báo tiếng Việt rõ ràng; tự reset khi đăng nhập đúng). | **FIXED & PASS** |
+| `BUG-008` | `Medium` | `apps-script/Code.gs` | Trong `updateUserStatus`, giữ `CANNOT_DISABLE_SELF` trước và chặn `admin` thường khóa/mở ngang cấp `admin` khác (`FORBIDDEN_SUPER_ADMIN_ONLY`). | **FIXED & PASS** |
+| `BUG-009` | `High` | `src/components/layout/Header.jsx`, `src/App.jsx` | Ẩn nút `Cấu hình cột` trên Header trang `/delivery` với mọi role `< super_admin` và guard `<ShipmentConfigModal open={Boolean(configModalOpen && auth.isSuperAdmin)} />`. | **FIXED & PASS** |
+| `BUG-010` | `Medium` | `apps-script/OrderPacking.gs` | Mở rộng kiểm tra chặn formula injection (`^[=+\-@]`) sang toàn bộ trường chuỗi (`sku`, `dn`, `remark`, `country`, `forwarder`, `ncuCu`) trong `appendOrderPacking`. | **FIXED & PASS** |
+| `BUG-012` (+ `STATIC-07`) | `Low` | `src/components/modals/LoginModal.jsx` | Thêm `ConfirmDialog` (`useConfirm`) xác nhận trước khi khóa/mở khóa tài khoản và khóa nút theo `togglingUsername` để chống double-click. | **FIXED & PASS** |
+
+### Các tối ưu ghi log đã tắt theo yêu cầu
+- `apps-script/Code.gs`: Gỡ `withAuditLogMiddleware` khỏi `doGet`/`doPost`; `appendClientLogs` trả về no-op `{written: 0, disabled: true}`.
+- `apps-script/OrderPacking.gs`: Gỡ `withAuditLogMiddleware` khỏi `doGet`/`doPost`.
+- `src/main.jsx`: Gỡ `appLogger.installGlobalHandlers()`.
+- `src/hooks/useOrderPackingStore.js`: Gỡ toàn bộ import/call `appLogger` (giảm bundle JS từ `626.46 kB` xuống `620.90 kB`).
+
+### Rủi ro chấp nhận có chủ đích (`ACCEPTED RISK` — giữ luồng không cần đăng nhập cho Guest)
+- `BUG-002` (`createVersion`, `setActiveVersion`, `seedDefaults` trên `Code.gs`)
+- `BUG-003` (`appendOrderPacking` với `source: 'dcImport'` trên `OrderPacking.gs` — nhập tay `'manual'` vẫn bị chặn `AUTH_REQUIRED`)
+- `BUG-004` & `BUG-011` (`saveColumnMapping` khi Guest tùy chỉnh mapping lúc import file DC)
+
+### Kết quả kiểm chứng sau khi sửa
+- **`npm test`:** **`328 / 328` PASS**, `0` FAIL, `0` SKIP (`10.78s`).
+- **`npm run build`:** **Thành công** (`10.31s`, bundle chính `index-B45mcV-J.js`: `620.90 kB`).
+- **Lưu ý triển khai:** Dán lại [Code.gs](file:///c:/Users/xinph/Desktop/DeliveryV2/apps-script/Code.gs) và [OrderPacking.gs](file:///c:/Users/xinph/Desktop/DeliveryV2/apps-script/OrderPacking.gs) lên Apps Script rồi chọn **Deploy → Manage deployments → Edit → New version** để áp dụng các bản vá backend và tắt ghi log. (Nếu tạo mới tài khoản từ `setupInitialAdmin` / `setupSuperAdmin`, hãy đặt `INIT_ADMIN_PASSWORD` / `INIT_SUPER_ADMIN_PASSWORD` trong *Script Properties* hoặc xem log một lần.)
+

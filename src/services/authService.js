@@ -29,6 +29,9 @@ export function mapAuthError(errorText) {
   if (code.includes('MISSING_CREDENTIALS')) {
     return 'Vui lòng nhập đầy đủ tên đăng nhập và mật khẩu.';
   }
+  if (code.includes('TOO_MANY_ATTEMPTS')) {
+    return 'Đăng nhập sai quá 5 lần liên tiếp. Tài khoản tạm khóa 10 phút.';
+  }
   if (code.includes('INVALID_CREDENTIALS')) {
     return 'Sai tên đăng nhập hoặc mật khẩu.';
   }

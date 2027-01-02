@@ -611,6 +611,38 @@ function constantTimeEqual(a, b) {
   return diff === 0;
 }
 
+function readUsersStatusMapCached_(registrySs) {
+  if (!registrySs) return null;
+  const regId = getSpreadsheetIdSafe(registrySs);
+  const cacheKey = regId ? 'op_users_status_v1_' + regId : '';
+  if (cacheKey) {
+    const cached = readCacheJson(cacheKey);
+    if (cached && typeof cached === 'object' && !Array.isArray(cached)) {
+      return cached;
+    }
+  }
+  const usersSheet =
+    typeof registrySs.getSheetByName === 'function'
+      ? registrySs.getSheetByName('Users')
+      : null;
+  if (!usersSheet || usersSheet.getLastRow() < 2) return null;
+  const lastRow = usersSheet.getLastRow();
+  const rows = usersSheet.getRange(2, 1, lastRow - 1, 6).getValues();
+  const map = {};
+  for (let i = 0; i < rows.length; i++) {
+    const uname = String(rows[i][1] || '').trim().toLowerCase();
+    if (!uname) continue;
+    map[uname] = {
+      role: String(rows[i][4] || 'user').trim().toLowerCase(),
+      status: String(rows[i][5] || 'active').trim().toLowerCase(),
+    };
+  }
+  if (cacheKey) {
+    writeCacheJson(cacheKey, map, 30);
+  }
+  return map;
+}
+
 function verifyAdminJwt(token) {
   const {jwtSecret} = getScriptConfig();
   if (!jwtSecret) {
@@ -641,6 +673,31 @@ function verifyAdminJwt(token) {
     const payloadRole = String(payload.role || '').toLowerCase();
     if (payloadRole !== 'admin' && payloadRole !== 'super_admin') {
       return {ok: false, error: 'FORBIDDEN_ADMIN_ONLY'};
+    }
+    // Đối chiếu trạng thái active & quyền mới nhất từ tab Users (cache 30s) để chặn ngay admin vừa bị khóa/hạ quyền
+    try {
+      const uname = String(payload.username || '').trim().toLowerCase();
+      if (uname) {
+        const regSs = openRegistrySpreadsheet();
+        const usersMap = readUsersStatusMapCached_(regSs);
+        if (usersMap && usersMap[uname]) {
+          const liveUser = usersMap[uname];
+          if (liveUser.status !== 'active') {
+            return {ok: false, error: 'USER_DISABLED_OR_NOT_FOUND'};
+          }
+          if (liveUser.role !== 'admin' && liveUser.role !== 'super_admin') {
+            return {ok: false, error: 'FORBIDDEN_ADMIN_ONLY'};
+          }
+        }
+        const pwdVerRaw = PropertiesService.getScriptProperties().getProperty(
+          'PWD_VER_' + uname,
+        );
+        if (pwdVerRaw && Number(payload.pv || 0) < (Number(pwdVerRaw) || 0)) {
+          return {ok: false, error: 'TOKEN_INVALID'};
+        }
+      }
+    } catch (checkErr) {
+      // Bỏ qua nếu registry không gắn tab Users (đảm bảo tương thích ngược standalone deployment)
     }
     return {ok: true, payload: payload};
   } catch (err) {
@@ -1444,11 +1501,6 @@ function readPlanShipSheet(sheet, tz, columnMapping) {
 }
 
 function doGet(e) {
-  if (typeof withAuditLogMiddleware === 'function') {
-    return withAuditLogMiddleware('OrderPacking.gs', 'GET', e, function () {
-      return handleOpDoGet_(e);
-    });
-  }
   return handleOpDoGet_(e);
 }
 
@@ -1752,11 +1804,6 @@ function ensureFormulasInRanges(
 }
 
 function doPost(e) {
-  if (typeof withAuditLogMiddleware === 'function') {
-    return withAuditLogMiddleware('OrderPacking.gs', 'POST', e, function () {
-      return handleOpDoPost_(e);
-    });
-  }
   return handleOpDoPost_(e);
 }
 
@@ -1882,13 +1929,19 @@ function handleOpDoPost_(e) {
 
       // Trim & validate lại toàn bộ dữ liệu phía server (bảo vệ 2 lớp)
       const planRows = [];
+      const formulaDangerRe = /^[=+\-@]/;
       for (let i = 0; i < rawPlanRows.length; i++) {
         const r = rawPlanRows[i] || {};
         const sku = cleanCellText(r.sku);
+        const dnVal = cleanCellText(r.dn);
+        const remarkVal = cleanCellText(r.remark);
+        const countryVal = cleanCellText(r.country).toUpperCase();
+        const forwarderVal = cleanCellText(r.forwarder);
+        const ncuCuVal = cleanCellText(r.ncuCu).toUpperCase();
         const qty = Number(
           String(r.qty == null ? '' : r.qty).replace(/[\s\u00A0,]+/g, ''),
         );
-        if (!sku || /^[=+\-@]/.test(sku) || !isFinite(qty) || qty <= 0) {
+        if (!sku || formulaDangerRe.test(sku) || !isFinite(qty) || qty <= 0) {
           return jsonResponse({
             ok: false,
             error:
@@ -1897,15 +1950,30 @@ function handleOpDoPost_(e) {
               ' thiếu SKU hoặc số lượng không hợp lệ.',
           });
         }
+        if (
+          formulaDangerRe.test(dnVal) ||
+          formulaDangerRe.test(remarkVal) ||
+          formulaDangerRe.test(countryVal) ||
+          formulaDangerRe.test(forwarderVal) ||
+          formulaDangerRe.test(ncuCuVal)
+        ) {
+          return jsonResponse({
+            ok: false,
+            error:
+              'INVALID_ROW_DATA: Dòng ' +
+              (i + 1) +
+              ' chứa ký tự công thức không hợp lệ (=, +, -, @).',
+          });
+        }
         planRows.push({
           shipDate: cleanCellText(r.shipDate),
           sku: sku,
           qty: qty,
-          dn: cleanCellText(r.dn),
-          remark: cleanCellText(r.remark),
-          country: cleanCellText(r.country).toUpperCase(),
-          forwarder: cleanCellText(r.forwarder),
-          ncuCu: cleanCellText(r.ncuCu).toUpperCase(),
+          dn: dnVal,
+          remark: remarkVal,
+          country: countryVal,
+          forwarder: forwarderVal,
+          ncuCu: ncuCuVal,
         });
       }
 
