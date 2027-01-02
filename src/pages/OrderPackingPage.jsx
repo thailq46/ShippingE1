@@ -206,10 +206,22 @@ function TableLoadingSkeleton({ title, subtitle, rows = 7, compact = false }) {
   );
 }
 
-export function OrderPackingPage({ store, auth, onOpenLogin, showToast }) {
+export function OrderPackingPage({
+  store,
+  auth,
+  activeTab: controlledTab,
+  onTabChange,
+  onOpenLogin,
+  showToast,
+}) {
   const confirm = useConfirm();
   const canEdit = Boolean(store.canEdit);
-  const [activeTab, setActiveTab] = useState('plan'); // 'plan' | 'pk' | 'summary' | 'a1'
+  const [internalTab, setInternalTab] = useState('plan'); // 'plan' | 'pk' | 'summary' | 'a1'
+  const activeTab = controlledTab ?? internalTab;
+  const setActiveTab = (nextTab) => {
+    setInternalTab(nextTab);
+    onTabChange?.(nextTab);
+  };
 
   // Filters
   const [searchQuery, setSearchQuery] = useState('');

@@ -1,4 +1,4 @@
-import {useRef, useState} from 'react';
+import {useCallback, useEffect, useRef, useState} from 'react';
 import {useNotification} from './components/common/Notification';
 import {Header} from './components/layout/Header';
 import {Sidebar} from './components/layout/Sidebar';
@@ -16,9 +16,18 @@ import {useTheme} from './hooks/useTheme';
 import {DashboardPage} from './pages/DashboardPage';
 import {DeliveryPage} from './pages/DeliveryPage';
 import {OrderPackingPage} from './pages/OrderPackingPage';
+import {
+  isAppsScriptEnv,
+  normalizeRoute,
+  parseRoute,
+  readCurrentRoute,
+  syncBrowserRoute,
+} from './utils/appRoute';
 
 export default function App() {
-  const [activeView, setActiveView] = useState('dashboard');
+  const [routeState, setRouteState] = useState(() => readCurrentRoute());
+  const activeView = routeState.view;
+  const opTab = routeState.opTab;
   const [templateModalOpen, setTemplateModalOpen] = useState(false);
   const [configModalOpen, setConfigModalOpen] = useState(false);
   const [pageSetupModalOpen, setPageSetupModalOpen] = useState(false);
@@ -38,12 +47,63 @@ export default function App() {
   const store = useDeliveryStore(notification.showToast, templateManager);
   const orderPackingStore = useOrderPackingStore(notification.showToast, auth);
 
-  const navigate = (view) => {
-    const allowed = ['dashboard', 'delivery', 'orderPacking'];
-    setActiveView(allowed.includes(view) ? view : 'dashboard');
-    sidebar.closeMobile();
-    window.scrollTo({top: 0, behavior: 'auto'});
-  };
+  useEffect(() => {
+    if (isAppsScriptEnv()) {
+      const gasUrl = window.google?.script?.url;
+      const gasHistory = window.google?.script?.history;
+      if (gasUrl?.getLocation) {
+        gasUrl.getLocation((loc) => {
+          if (loc?.hash) {
+            const parsed = parseRoute('', '', loc.hash);
+            setRouteState(parsed);
+          }
+        });
+      }
+      if (gasHistory?.setChangeHandler) {
+        gasHistory.setChangeHandler((e) => {
+          if (e?.state?.view) {
+            setRouteState(normalizeRoute(e.state.view, e.state.opTab));
+          } else if (e?.location?.hash !== undefined) {
+            setRouteState(parseRoute('', '', e.location.hash));
+          }
+        });
+      }
+    } else if (window.location.hash) {
+      const initial = readCurrentRoute();
+      syncBrowserRoute(initial.view, initial.opTab, {replace: true});
+    }
+
+    const syncFromUrl = () => {
+      setRouteState(readCurrentRoute());
+    };
+    window.addEventListener('hashchange', syncFromUrl);
+    window.addEventListener('popstate', syncFromUrl);
+    return () => {
+      window.removeEventListener('hashchange', syncFromUrl);
+      window.removeEventListener('popstate', syncFromUrl);
+    };
+  }, []);
+
+  const navigate = useCallback(
+    (view, options = {}) => {
+      const next = normalizeRoute(
+        view,
+        options.opTab ??
+          (routeState.view === 'orderPacking' ? routeState.opTab : 'plan'),
+      );
+      setRouteState(next);
+      syncBrowserRoute(next.view, next.opTab, {replace: false});
+      sidebar.closeMobile();
+      window.scrollTo({top: 0, behavior: 'auto'});
+    },
+    [routeState.view, routeState.opTab, sidebar],
+  );
+
+  const handleOpTabChange = useCallback((tab) => {
+    const next = normalizeRoute('orderPacking', tab);
+    setRouteState((prev) => ({view: prev.view, opTab: next.opTab}));
+    syncBrowserRoute('orderPacking', next.opTab, {replace: true});
+  }, []);
 
   const handleSelectCarrier = (carrierKey) => {
     store.setForwarderFilter(carrierKey);
@@ -137,6 +197,8 @@ export default function App() {
           <OrderPackingPage
             store={orderPackingStore}
             auth={auth}
+            activeTab={opTab}
+            onTabChange={handleOpTabChange}
             onOpenLogin={() => setLoginModalOpen(true)}
             showToast={notification.showToast}
           />

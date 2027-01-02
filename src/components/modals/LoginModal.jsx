@@ -14,6 +14,12 @@ import {
 } from 'lucide-react';
 import {useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {Modal} from '../common/Modal';
+import {Select} from '../common/Select';
+
+const ROLE_OPTIONS = [
+  {value: 'user', label: 'User', dot: '#64748b'},
+  {value: 'admin', label: 'Admin', dot: '#10b981'},
+];
 
 export function formatRemainingTime(totalSec) {
   const s = Math.max(0, Math.floor(totalSec || 0));
@@ -485,14 +491,14 @@ export function LoginModal({open, auth, onClose, showToast}) {
                   setNewUserForm((f) => ({...f, password: e.target.value}))
                 }
               />
-              <select
-                className="op-form-input"
+              <Select
                 value={newUserForm.role}
-                onChange={(e) => setNewUserForm((f) => ({...f, role: e.target.value}))}
-              >
-                <option value="user">User</option>
-                <option value="admin">Admin</option>
-              </select>
+                options={ROLE_OPTIONS}
+                searchable={false}
+                menuMinWidth={150}
+                ariaLabel="Quyền tài khoản"
+                onChange={(role) => setNewUserForm((f) => ({...f, role}))}
+              />
               <button type="submit" className="btn btn-primary btn-sm" disabled={creatingUser}>
                 <UserPlus size={14} />
                 Thêm

@@ -421,6 +421,7 @@
   background: #fef9c3;
   color: #713f12;
   border-bottom-color: #eab308;
+  font-weight: 700;
 }
 
 .dark .op-table thead th.is-input-col {
@@ -454,6 +455,7 @@
 
 .op-table tbody td.is-input-cell {
   background: rgba(254, 249, 195, 0.28);
+  font-weight: 600;
 }
 
 .dark .op-table tbody td.is-input-cell {
@@ -510,8 +512,10 @@
 }
 
 .op-table tbody td.mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.015em;
 }
 
 .op-table tbody td.sticky-col-1,
@@ -563,6 +567,18 @@
   width: 78px;
   min-width: 78px;
   max-width: 78px;
+}
+
+.op-plan-table thead th.sticky-plan-qty {
+  font-weight: 800;
+}
+
+.op-plan-table tbody td.sticky-plan-qty,
+.op-plan-table tbody td.sticky-plan-qty strong {
+  font-weight: 800;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
 }
 
 .op-plan-table .sticky-plan-dn {
@@ -1006,7 +1022,7 @@
 
 .op-form-textarea {
   min-height: 180px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 12px;
   line-height: 1.5;
   resize: vertical;
@@ -1447,9 +1463,9 @@
 }
 
 .op-dc-mapping-note code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .op-dc-mapping-head {
@@ -1584,7 +1600,7 @@
 
 .op-dc-map-col-input {
   text-align: center;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-weight: 700;
   text-transform: uppercase;
 }
