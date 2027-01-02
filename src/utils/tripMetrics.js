@@ -1,5 +1,5 @@
-import {CARRIER_META} from '../constants/carriers';
-import {parseNumeric} from './format';
+import {CARRIER_META} from '../constants/carriers.js';
+import {parseNumeric} from './format.js';
 
 const FALLBACK_BADGE_CLASSES = [
   'ev-carrier-dsv',

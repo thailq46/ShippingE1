@@ -1,5 +1,5 @@
 import * as XLSX from 'xlsx';
-import {FORM_METADATA} from '../constants/carriers';
+import {FORM_METADATA} from '../constants/carriers.js';
 
 const columnAliases = {
   date: ['shipdate', 'date'],
@@ -78,6 +78,28 @@ function findColumnIndices(headers) {
   );
 }
 
+function excelSerialToUtcDate(serial) {
+  const num = Number(serial);
+  if (!Number.isFinite(num) || num < 0) return null;
+  const wholeDays = Math.floor(num);
+  if (wholeDays === 60) return null; // Excel 1900 leap-year bug
+  const fraction = num - wholeDays;
+  const dayMs =
+    wholeDays >= 61
+      ? (wholeDays - 25569) * 86400000
+      : wholeDays >= 1
+        ? Date.UTC(1900, 0, 1) + (wholeDays - 1) * 86400000
+        : Date.UTC(1900, 0, 1);
+  // Round fractional day to nearest minute to avoid floating-point 12:59:59 bugs
+  const totalMinutes = Math.round(fraction * 1440);
+  return {
+    utcDate: new Date(dayMs),
+    hasDate: wholeDays >= 1,
+    hours: Math.floor(totalMinutes / 60) % 24,
+    minutes: totalMinutes % 60,
+  };
+}
+
 function parseDate(value) {
   if (value instanceof Date && !Number.isNaN(value.getTime())) {
     return `${pad(value.getDate())}/${pad(value.getMonth() + 1)}/${value.getFullYear()}`;
@@ -86,10 +108,10 @@ function parseDate(value) {
   if (!raw) return '';
 
   if (/^\d+(?:\.\d+)?$/.test(raw)) {
-    const serial = Number(raw);
-    const parts = XLSX.SSF.parse_date_code(serial);
-    if (parts && parts.y && parts.m && parts.d) {
-      return `${pad(parts.d)}/${pad(parts.m)}/${parts.y}`;
+    const parsed = excelSerialToUtcDate(raw);
+    if (parsed?.hasDate && !Number.isNaN(parsed.utcDate.getTime())) {
+      const dt = parsed.utcDate;
+      return `${pad(dt.getUTCDate())}/${pad(dt.getUTCMonth() + 1)}/${dt.getUTCFullYear()}`;
     }
   }
 
@@ -128,10 +150,9 @@ function parseTime(value) {
   if (!raw) return '';
 
   if (/^\d+(?:\.\d+)?$/.test(raw)) {
-    const serial = Number(raw);
-    const parts = XLSX.SSF.parse_date_code(serial);
-    if (parts && parts.H != null && parts.M != null) {
-      return `${pad(parts.H)}:${pad(parts.M)}`;
+    const parsed = excelSerialToUtcDate(raw);
+    if (parsed) {
+      return `${pad(parsed.hours)}:${pad(parsed.minutes)}`;
     }
   }
 
@@ -177,58 +198,141 @@ function normalizeTripGroupValue(key, value) {
   return formTypeForForwarder(value) || normalizeHeader(value);
 }
 
-function extractLabeledValue(segments, labelPattern) {
-  const line = segments.find((segment) => labelPattern.test(segment));
-  if (!line) return '';
-  return line
-    .replace(labelPattern, '')
+function stripLeadingLabel(value, pattern) {
+  return String(value || '')
+    .replace(pattern, '')
     .replace(/^[\s:：-]+/, '')
     .trim();
 }
 
-function parseTruckDetails(truckInfo, truckNo) {
+export function parseTruckDetails(truckInfo, truckNo) {
   const segments = text(truckInfo)
     .split(/[|\r\n]+/)
     .map((segment) => segment.trim())
     .filter(Boolean);
-  const vehicleSegment = segments.find((segment) =>
-    /(?:\d+(?:[.,]\d+)?\s*T\b|\b\d{2,3}[A-Z]{1,2}\s*[- ]?\s*\d{4,5}\b)/i.test(
-      segment,
-    ),
-  );
-  const plateFromInfo = vehicleSegment
-    ? vehicleSegment
-        .replace(
-          /^\s*(?:\d+(?:[.,]\d+)?\s*T|BKS|BSX|BI[EỂ]N\s*S[OỐ])\s*[:：-]?\s*/i,
-          '',
-        )
-        .trim()
-    : '';
-  const idPattern = /\b(?:CCCD|CMT|CMND|DRIVER\s*ID|ID)\b/i;
-  const sealPattern = /\bSEAL\b/i;
-  const phonePattern = /\b(?:\+?84|0)[\d\s.-]{7,15}\b/;
-  const phoneSegment = segments.find(
-    (segment) =>
-      !idPattern.test(segment) &&
-      !sealPattern.test(segment) &&
-      phonePattern.test(segment),
-  );
-  const driverName =
-    segments.find(
-      (segment) =>
-        segment !== vehicleSegment &&
-        segment !== phoneSegment &&
-        !idPattern.test(segment) &&
-        !sealPattern.test(segment) &&
-        !phonePattern.test(segment),
-    ) || '';
+
+  const plateRe = /\b(\d{2,3}[A-Z]{1,2}\s*[- ]?\s*\d{4,5})\b/i;
+  const plateLabelRe =
+    /^\s*(?:\d+(?:[.,]\d+)?\s*T\b|BKS|BSX|BI[EỂ]N\s*S[OỐ]\s*(?:XE)?|PLATE|TRUCK\s*NO)\s*[:：-]?\s*/i;
+  const nameLabelRe = /^(?:DRIVER\s*NAME|DRIVER|NAME|T[EÊ]N(?:\s*L[AÁ]I\s*XE)?|L[AÁ]I\s*XE)\b/i;
+  const idLabelRe = /\b(?:CCCD|CMT|CMND|DRIVER\s*ID|ID\s*(?:NO\.?|NUMBER)?)\b/i;
+  const idExtractRe = /\b(?:CCCD|CMT|CMND|DRIVER\s*ID|ID\s*(?:NO\.?|NUMBER)?)\s*[:：-]?\s*([A-Z0-9-]{6,20})/i;
+  const sealLabelRe = /\bSEAL\b/i;
+  const phonePattern = /(?:(?<!\d)\+84|\b84|\b0)(?:[\s.-]?\d){8,11}\b/;
+  const phoneLabelRe = /^(?:TEL|PHONE|S[ĐD]T|DI[EỆ]N\s*THO[AẠ]I|MOBILE)\b/i;
+
+  let plateFromInfo = '';
+  let driver = '';
+  let phone = '';
+  let driverId = '';
+  let seal = '';
+
+  const consumedIndices = new Set();
+
+  // Pass 1: extract explicit labeled segments (Seal, ID, Phone, Name, Plate)
+  segments.forEach((segment, idx) => {
+    if (!seal && sealLabelRe.test(segment)) {
+      seal = stripLeadingLabel(segment, /^.*\bSEAL\b/i);
+      consumedIndices.add(idx);
+      return;
+    }
+
+    if (!driverId) {
+      const idMatch = segment.match(idExtractRe);
+      if (idMatch) {
+        driverId = idMatch[1].trim();
+        // Only mark fully consumed if it's purely an ID line (not single-line combined info)
+        const stripped = segment.replace(idMatch[0], '').trim();
+        if (!stripped) {
+          consumedIndices.add(idx);
+          return;
+        }
+      }
+    }
+
+    if (!phone && phonePattern.test(segment) && !idLabelRe.test(segment.replace(segment.match(idExtractRe)?.[0] || '', ''))) {
+      const pm = segment.match(phonePattern);
+      if (pm && (phoneLabelRe.test(segment) || !/\bID\b|\bCCCD\b|\bCMT\b/i.test(segment))) {
+        phone = pm[0].trim();
+        const withoutPhone = segment
+          .replace(pm[0], '')
+          .replace(phoneLabelRe, '')
+          .replace(/^[\s:：-]+/, '')
+          .trim();
+        if (!withoutPhone) {
+          consumedIndices.add(idx);
+          return;
+        }
+      }
+    }
+
+    if (!driver && nameLabelRe.test(segment)) {
+      driver = stripLeadingLabel(segment, nameLabelRe);
+      consumedIndices.add(idx);
+      return;
+    }
+
+    if (!plateFromInfo && plateRe.test(segment)) {
+      const strippedPlate = stripLeadingLabel(segment, plateLabelRe);
+      const pm = strippedPlate.match(plateRe);
+      if (pm) {
+        plateFromInfo = pm[1].replace(/\s{2,}/g, ' ').trim();
+      }
+      // Single-line combined format: "5T 52LD2313 Bùi Anh Dũng 0989 792 750 CMT:026081003634"
+      let remainder = strippedPlate;
+      if (pm) remainder = remainder.replace(pm[0], ' ');
+      const idMatch = remainder.match(idExtractRe);
+      if (idMatch) {
+        if (!driverId) driverId = idMatch[1].trim();
+        remainder = remainder.replace(idMatch[0], ' ');
+      }
+      const phoneMatch = remainder.match(phonePattern);
+      if (phoneMatch) {
+        if (!phone) phone = phoneMatch[0].trim();
+        remainder = remainder.replace(phoneMatch[0], ' ');
+      }
+      remainder = remainder.replace(/\s+/g, ' ').trim();
+      if (remainder && !driver && !/^\(.*\)$/.test(remainder)) {
+        driver = remainder;
+      }
+      consumedIndices.add(idx);
+    }
+  });
+
+  // Pass 2: fallback for unlabeled driver name line (e.g. "Tày Công Tuấn" / "Đặng Văn Dũng")
+  if (!driver) {
+    const candidate = segments.find(
+      (segment, idx) =>
+        !consumedIndices.has(idx) &&
+        !idLabelRe.test(segment) &&
+        !sealLabelRe.test(segment) &&
+        !phonePattern.test(segment) &&
+        !plateRe.test(segment) &&
+        !/^\(.*\)$/.test(segment),
+    );
+    if (candidate) {
+      driver = stripLeadingLabel(candidate, nameLabelRe);
+    }
+  }
+
+  // Pass 3: fallback for phone even when combined on an ID line
+  if (!phone) {
+    for (const segment of segments) {
+      const cleaned = segment.replace(idExtractRe, ' ');
+      const pm = cleaned.match(phonePattern);
+      if (pm) {
+        phone = pm[0].trim();
+        break;
+      }
+    }
+  }
 
   return {
     plate: text(truckNo) || plateFromInfo,
-    driver: driverName,
-    phone: phoneSegment ? phoneSegment.match(phonePattern)[0].trim() : '',
-    driverId: extractLabeledValue(segments, idPattern),
-    seal: extractLabeledValue(segments, sealPattern),
+    driver,
+    phone,
+    driverId,
+    seal,
   };
 }
 
@@ -269,7 +373,7 @@ function formatSheetTab(dateStr, timeStr) {
 export function parseTruckInfoWorkbook(arrayBuffer) {
   const workbook = XLSX.read(arrayBuffer, {
     type: 'array',
-    cellDates: true,
+    cellDates: false,
   });
   const sheetName = workbook.SheetNames[0];
   if (!sheetName) throw new Error('File Excel không có sheet nào.');

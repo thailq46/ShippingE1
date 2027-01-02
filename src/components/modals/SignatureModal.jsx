@@ -62,12 +62,58 @@ export function SignatureModal({
 }) {
   const isDefaultMode = mode === 'default';
   const canvasRef = useRef(null);
+  const [canvasEl, setCanvasEl] = useState(null);
   const drawingRef = useRef(false);
   const hasInkRef = useRef(false);
   const [tab, setTab] = useState('draw');
   const [typedText, setTypedText] = useState('');
   const [textStyle, setTextStyle] = useState('script');
   const [applyAsDefault, setApplyAsDefault] = useState(isDefaultMode);
+
+  const applyCanvasStrokeStyle = (ctx) => {
+    ctx.strokeStyle = '#111827';
+    ctx.lineWidth = 2.4;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+  };
+
+  const syncCanvasBackingStore = (canvas, {preserveBitmap = false} = {}) => {
+    if (!canvas) return null;
+    const width = canvas.clientWidth || canvas.getBoundingClientRect().width;
+    const height = canvas.clientHeight || canvas.getBoundingClientRect().height;
+    if (width <= 0 || height <= 0) return null;
+    const dpr = window.devicePixelRatio || 1;
+    const targetW = Math.round(width * dpr);
+    const targetH = Math.round(height * dpr);
+
+    if (canvas.width === targetW && canvas.height === targetH) {
+      const ctx = canvas.getContext('2d');
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      applyCanvasStrokeStyle(ctx);
+      return {ctx, width, height, dpr};
+    }
+
+    let snapshot = null;
+    if (preserveBitmap && hasInkRef.current && canvas.width > 0 && canvas.height > 0) {
+      snapshot = canvas.toDataURL('image/png');
+    }
+
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+    applyCanvasStrokeStyle(ctx);
+
+    if (snapshot) {
+      const img = new Image();
+      img.onload = () => {
+        ctx.drawImage(img, 0, 0, width, height);
+      };
+      img.src = snapshot;
+    }
+    return {ctx, width, height, dpr};
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -92,49 +138,65 @@ export function SignatureModal({
   }, [open, initialSignature, isDefaultMode]);
 
   useEffect(() => {
-    if (!open || tab !== 'draw') return;
+    if (!open || tab !== 'draw' || !canvasEl) return undefined;
     const drawInitial =
       initialSignature?.mode === 'draw' &&
       initialSignature.textStyle !== 'script'
         ? initialSignature.dataUrl
         : '';
     hasInkRef.current = Boolean(drawInitial);
-    const frame = requestAnimationFrame(() => {
-      const canvas = canvasRef.current;
-      if (!canvas) return;
-      const width = canvas.clientWidth || canvas.getBoundingClientRect().width;
-      const height =
-        canvas.clientHeight || canvas.getBoundingClientRect().height;
-      const dpr = window.devicePixelRatio || 1;
-      canvas.width = Math.round(width * dpr);
-      canvas.height = Math.round(height * dpr);
-      const ctx = canvas.getContext('2d');
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, width, height);
-      ctx.strokeStyle = '#111827';
-      ctx.lineWidth = 2.4;
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
 
+    let cancelled = false;
+    const setup = () => {
+      if (cancelled || !canvasEl) return;
+      const metrics = syncCanvasBackingStore(canvasEl, {preserveBitmap: false});
+      if (!metrics) return;
+      const {ctx, width, height} = metrics;
+      ctx.clearRect(0, 0, width, height);
       if (drawInitial) {
         const img = new Image();
         img.onload = () => {
-          ctx.drawImage(img, 0, 0, width, height);
+          if (!cancelled) ctx.drawImage(img, 0, 0, width, height);
         };
         img.src = drawInitial;
       }
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [open, tab, initialSignature]);
+    };
+
+    setup();
+    const frame = requestAnimationFrame(setup);
+
+    let observer = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(() => {
+        if (!cancelled) syncCanvasBackingStore(canvasEl, {preserveBitmap: true});
+      });
+      observer.observe(canvasEl);
+    }
+
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(frame);
+      observer?.disconnect();
+    };
+  }, [open, tab, initialSignature, canvasEl]);
 
   const getPos = (e) => {
-    const bounds = canvasRef.current.getBoundingClientRect();
-    return {x: e.clientX - bounds.left, y: e.clientY - bounds.top};
+    const canvas = canvasRef.current;
+    const bounds = canvas.getBoundingClientRect();
+    const logicalWidth = canvas.clientWidth || bounds.width || 1;
+    const logicalHeight = canvas.clientHeight || bounds.height || 1;
+    return {
+      x: ((e.clientX - bounds.left) / (bounds.width || 1)) * logicalWidth,
+      y: ((e.clientY - bounds.top) / (bounds.height || 1)) * logicalHeight,
+    };
   };
 
   const handlePointerDown = (e) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     const canvas = canvasRef.current;
+    if (!canvas) return;
+    // Guarantee backing store & stroke style match actual rendered CSS size before first ink
+    syncCanvasBackingStore(canvas, {preserveBitmap: true});
     const ctx = canvas.getContext('2d');
     const {x, y} = getPos(e);
     drawingRef.current = true;
@@ -173,7 +235,10 @@ export function SignatureModal({
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.restore();
     hasInkRef.current = false;
   };
 
@@ -280,7 +345,10 @@ export function SignatureModal({
             Dùng chuột hoặc màn hình cảm ứng để ký vào khung bên dưới.
           </p>
           <canvas
-            ref={canvasRef}
+            ref={(el) => {
+              canvasRef.current = el;
+              setCanvasEl(el);
+            }}
             className="signature-canvas"
             aria-label="Khung ký tên"
             onPointerDown={handlePointerDown}

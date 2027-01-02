@@ -11,6 +11,7 @@ import {FilterBar} from '../components/delivery/FilterBar';
 import {ReconciliationBar} from '../components/delivery/ReconciliationBar';
 import {TripCardsGrid} from '../components/delivery/TripCardsGrid';
 import {TripDetailsEditor} from '../components/delivery/TripDetailsEditor';
+import {computePrintMetrics, PRINT_BASE_WIDTH_PX} from '../utils/printLayout';
 import {UploadPanel} from '../components/delivery/UploadPanel';
 import {
   ExcelJS,
@@ -413,14 +414,7 @@ export function DeliveryPage({
 
         // Apply configured @page rules (orientation + margins in inches) dynamically
         const ps = pageSetup || {};
-        const isLandscape = ps.orientation === 'landscape';
-        const topIn = Number(ps.top) || 0;
-        const rightIn = Number(ps.right) || 0;
-        const bottomIn = Number(ps.bottom) || 0;
-        const leftIn = Number(ps.left) || 0;
-        const centerH = ps.centerHorizontally !== false;
-        const centerV = Boolean(ps.centerVertically);
-        const fitOne = ps.fitToOnePage !== false;
+        const initialMetrics = computePrintMetrics({pageSetup: ps});
 
         let pageStyleEl = document.getElementById('deliveryPrintPageStyle');
         if (!pageStyleEl) {
@@ -428,54 +422,60 @@ export function DeliveryPage({
           pageStyleEl.id = 'deliveryPrintPageStyle';
           document.head.appendChild(pageStyleEl);
         }
-        pageStyleEl.textContent = `@page { size: A4 ${isLandscape ? 'landscape' : 'portrait'}; margin: ${topIn}in ${rightIn}in ${bottomIn}in ${leftIn}in; }`;
+        pageStyleEl.textContent = initialMetrics.pageCss;
 
         // Measure each delivery note at its natural 1000px layout width, then
-        // scale proportionally with CSS zoom to match Page Setup (fit, margins, center).
+        // scale strictly via CSS transform inside an exact-sized frame so Chromium
+        // never breaks a 1-page fit onto page 2 due to zoom/border-collapse drift.
         document.body.classList.add('is-measuring-print');
         await new Promise((resolve) =>
           requestAnimationFrame(() => requestAnimationFrame(resolve)),
         );
 
-        const PX_PER_MM = 96 / 25.4;
-        const PX_PER_IN = 96;
-        const pageW = (isLandscape ? 297 : 210) * PX_PER_MM;
-        const pageH = (isLandscape ? 210 : 297) * PX_PER_MM;
-        const printableW = Math.max(
-          200,
-          pageW - (leftIn + rightIn) * PX_PER_IN,
-        );
-        const printableH = Math.max(
-          200,
-          pageH - (topIn + bottomIn) * PX_PER_IN,
-        );
-        const BASE_WIDTH_PX = 1000;
-        const TARGET_WIDTH_PX = Math.max(200, printableW - 6);
-        const TARGET_HEIGHT_PX = Math.max(200, printableH - 8);
-
         const pages = Array.from(container.querySelectorAll('.print-page'));
         pages.forEach((pageEl) => {
-          pageEl.style.alignItems = centerH ? 'center' : 'flex-start';
-          pageEl.style.justifyContent = centerV ? 'center' : 'flex-start';
-          pageEl.style.minHeight = centerV
-            ? `${Math.floor(TARGET_HEIGHT_PX)}px`
-            : '';
-
+          const frame = pageEl.querySelector('.print-page-frame');
           const paper = pageEl.querySelector('.delivery-note-paper');
           if (!paper) return;
-          paper.style.width = `${BASE_WIDTH_PX}px`;
-          paper.style.marginLeft = centerH ? 'auto' : '0';
-          paper.style.marginRight = centerH ? 'auto' : '0';
+
+          paper.style.width = `${PRINT_BASE_WIDTH_PX}px`;
           paper.style.zoom = '';
+          paper.style.transform = '';
+          paper.style.transformOrigin = 'top left';
+          paper.style.marginLeft = '0';
+          paper.style.marginRight = '0';
+
+          if (frame) {
+            frame.style.width = `${PRINT_BASE_WIDTH_PX}px`;
+            frame.style.height = '';
+            frame.style.overflow = 'visible';
+          }
+
           const naturalHeight = paper.getBoundingClientRect().height;
-          const scaleW = TARGET_WIDTH_PX / BASE_WIDTH_PX;
-          const scaleH =
-            fitOne && naturalHeight > 0 ? TARGET_HEIGHT_PX / naturalHeight : 1;
-          const scale = Math.max(
-            0.35,
-            Math.floor(Math.min(scaleW, scaleH, 1) * 100) / 100,
-          );
-          paper.style.zoom = String(scale);
+          const metrics = computePrintMetrics({
+            pageSetup: ps,
+            baseWidthPx: PRINT_BASE_WIDTH_PX,
+            naturalHeight,
+          });
+
+          pageEl.style.alignItems = metrics.centerH ? 'center' : 'flex-start';
+          pageEl.style.justifyContent = metrics.centerV
+            ? 'center'
+            : 'flex-start';
+          pageEl.style.minHeight = metrics.centerV
+            ? `${Math.floor(metrics.targetHeightPx)}px`
+            : '';
+
+          paper.style.transform = `scale(${metrics.scale})`;
+          paper.style.transformOrigin = 'top left';
+
+          if (frame) {
+            frame.style.width = `${metrics.scaledWidthPx + 2}px`;
+            frame.style.height = `${metrics.scaledHeightPx + 2}px`;
+            frame.style.overflow = metrics.fitToOnePage ? 'hidden' : 'visible';
+            frame.style.marginLeft = metrics.centerH ? 'auto' : '0';
+            frame.style.marginRight = metrics.centerH ? 'auto' : '0';
+          }
         });
         document.body.classList.remove('is-measuring-print');
       }
@@ -903,15 +903,17 @@ export function DeliveryPage({
           <div className="print-only-container" ref={printContainerRef}>
             {printTrips.map((trip) => (
               <div className="print-page" key={trip.id}>
-                <DeliveryNotePaper
-                  trip={trip}
-                  layoutOverride={
-                    templateManager?.getSchemaForTrip(trip)?.renderLayout ||
-                    null
-                  }
-                  defaultSignature={store.defaultSignature}
-                  selectedCells={[]}
-                />
+                <div className="print-page-frame">
+                  <DeliveryNotePaper
+                    trip={trip}
+                    layoutOverride={
+                      templateManager?.getSchemaForTrip(trip)?.renderLayout ||
+                      null
+                    }
+                    defaultSignature={store.defaultSignature}
+                    selectedCells={[]}
+                  />
+                </div>
               </div>
             ))}
           </div>,

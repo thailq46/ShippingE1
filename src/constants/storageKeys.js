@@ -39,12 +39,12 @@ export const DEFAULT_SYNC_CONFIG = {
 export const DEFAULT_PAGE_SETUP = {
   orientation: 'portrait',
   fitToOnePage: true,
-  top: 0,
-  bottom: 0,
-  left: 0,
-  right: 0,
-  header: 0,
-  footer: 0,
+  top: 0.3,
+  bottom: 0.3,
+  left: 0.25,
+  right: 0.25,
+  header: 0.15,
+  footer: 0.15,
   centerHorizontally: true,
   centerVertically: false,
 };

@@ -1,4 +1,4 @@
-import {normalizeKey} from './shipmentImporter';
+import {normalizeKey} from './shipmentImporter.js';
 
 export function buildShipmentIndex(shipmentFiles) {
   const index = new Map();

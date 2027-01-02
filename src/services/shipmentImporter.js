@@ -1,5 +1,19 @@
 import * as XLSX from 'xlsx';
-import {DEFAULT_SHIPMENT_COLUMN_CONFIG} from '../constants/storageKeys';
+import {DEFAULT_SHIPMENT_COLUMN_CONFIG} from '../constants/storageKeys.js';
+
+const FAST_READ_OPTIONS = {
+  type: 'array',
+  cellDates: false,
+  cellFormula: false,
+  cellHTML: false,
+  cellStyles: false,
+  cellText: false,
+  cellNF: false,
+  bookVBA: false,
+};
+
+const HEADER_SCAN_ROWS = 50;
+const CELL_ADDR_RE = /^([A-Z]+)(\d+)$/;
 
 export function getDefaultColumnConfig() {
   return {...DEFAULT_SHIPMENT_COLUMN_CONFIG};
@@ -52,6 +66,25 @@ function formatDate(dayValue, monthValue, yearValue) {
   return `${String(day).padStart(2, '0')}/${String(month).padStart(2, '0')}/${year}`;
 }
 
+/**
+ * Pure UTC conversion for Excel 1900 epoch serial numbers (matches Excel & SheetJS
+ * without depending on XLSX.SSF which differs across Node ESM vs browser bundles).
+ */
+function parseExcelSerialDate(serial) {
+  const num = Number(serial);
+  if (!Number.isFinite(num) || num < 1 || num >= 2958466) return null;
+  const wholeDays = Math.floor(num);
+  // Excel Lotus 1-2-3 leap-year bug treats serial 60 as 1900-02-29
+  if (wholeDays === 60) return null;
+  const ms =
+    wholeDays >= 61
+      ? (wholeDays - 25569) * 86400000
+      : Date.UTC(1900, 0, 1) + (wholeDays - 1) * 86400000;
+  const dt = new Date(ms);
+  if (Number.isNaN(dt.getTime()) || dt.getUTCFullYear() < 1900) return null;
+  return formatDate(dt.getUTCDate(), dt.getUTCMonth() + 1, dt.getUTCFullYear());
+}
+
 function parseDate(value) {
   if (value instanceof Date && !Number.isNaN(value.getTime())) {
     return formatDate(
@@ -65,10 +98,8 @@ function parseDate(value) {
   if (!raw) return '';
 
   if (typeof value === 'number' || /^\d{1,5}(?:\.\d+)?$/.test(raw)) {
-    const parts = XLSX.SSF.parse_date_code(Number(value));
-    if (parts && parts.y >= 1900 && parts.m && parts.d) {
-      return formatDate(parts.d, parts.m, parts.y);
-    }
+    const fromSerial = parseExcelSerialDate(value);
+    if (fromSerial) return fromSerial;
   }
 
   const isoDate = raw.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/);
@@ -112,37 +143,115 @@ function normalizeColumnConfig(config) {
   return Object.fromEntries(
     Object.entries(validateColumnConfig(config)).map(([key, aliases]) => [
       key,
-      aliases.split(',').map(normalizeHeader),
+      aliases.split(',').map(normalizeHeader).filter(Boolean),
     ]),
   );
 }
 
-function findColumnIndex(headers, aliases) {
-  for (const alias of aliases) {
-    const index = headers.indexOf(alias);
-    if (index >= 0) return index;
+/**
+ * Single-pass sparse worksheet scanner:
+ * - Ignores ghost formatted columns (e.g. CGY4 A1:XEW1394) and blank trailing rows.
+ * - Captures raw header candidates for the first 50 rows without allocating a dense 2D array.
+ */
+function inspectWorksheet(worksheet) {
+  let maxRow = -1;
+  const headerRows = new Map(); // rowIdx (0..49) -> Map<colIdx, rawVal>
+  const keys = Object.keys(worksheet);
+
+  for (let i = 0; i < keys.length; i += 1) {
+    const key = keys[i];
+    if (key.charCodeAt(0) === 33) continue; // skip '!ref', '!merges', etc.
+    const cell = worksheet[key];
+    if (!cell || cell.t === 'z' || cell.v === undefined || cell.v === null || cell.v === '') {
+      continue;
+    }
+    const match = CELL_ADDR_RE.exec(key);
+    if (!match) continue;
+    const rowIdx = Number(match[2]) - 1;
+    if (rowIdx > maxRow) maxRow = rowIdx;
+    if (rowIdx < HEADER_SCAN_ROWS) {
+      let rowMap = headerRows.get(rowIdx);
+      if (!rowMap) {
+        rowMap = new Map();
+        headerRows.set(rowIdx, rowMap);
+      }
+      const colIdx = XLSX.utils.decode_col(match[1]);
+      rowMap.set(colIdx, cell.v);
+    }
   }
-  return -1;
+
+  return {maxRow, headerRows};
 }
 
-function findHeaderRow(rows, columnConfig) {
-  const limit = Math.min(rows.length, 50);
-  for (let index = 0; index < limit; index += 1) {
-    const headers = rows[index].map(normalizeHeader);
-    const hasConfiguredColumns = Object.values(columnConfig).every((aliases) =>
-      aliases.some((alias) => headers.includes(alias)),
-    );
-    if (hasConfiguredColumns) return index;
+function resolveHeaderMatch(headerRows, columnConfig) {
+  const rowIndices = [...headerRows.keys()].sort((a, b) => a - b);
+  const configKeys = Object.keys(columnConfig);
+
+  for (const rowIdx of rowIndices) {
+    const rowMap = headerRows.get(rowIdx);
+    // Keep lowest column index per normalized header (matches Array.indexOf semantics)
+    const firstColByNorm = new Map();
+    const sortedCols = [...rowMap.keys()].sort((a, b) => a - b);
+    for (const colIdx of sortedCols) {
+      const norm = normalizeHeader(rowMap.get(colIdx));
+      if (norm && !firstColByNorm.has(norm)) {
+        firstColByNorm.set(norm, colIdx);
+      }
+    }
+
+    const matchedCols = {};
+    let allFound = true;
+    for (const key of configKeys) {
+      const aliases = columnConfig[key];
+      let foundCol = -1;
+      for (const alias of aliases) {
+        if (firstColByNorm.has(alias)) {
+          foundCol = firstColByNorm.get(alias);
+          break;
+        }
+      }
+      if (foundCol < 0) {
+        allFound = false;
+        break;
+      }
+      matchedCols[key] = foundCol;
+    }
+
+    if (allFound) {
+      return {
+        headerRowIndex: rowIdx,
+        dnColumn: matchedCols.dn,
+        gpnColumn: matchedCols.gpn,
+        dateColumn: matchedCols.date,
+        quantityColumn: matchedCols.quantity,
+        dateColumnName: String(rowMap.get(matchedCols.date) ?? '').trim(),
+      };
+    }
   }
+
   throw new Error(
     'Không tìm thấy đủ các cột theo cấu hình trong 50 dòng đầu. Kiểm tra lại tên cột trong Cấu hình cột Shipment.',
   );
+}
+
+function readCellValue(worksheet, addr) {
+  const cell = worksheet[addr];
+  if (!cell || cell.t === 'z' || cell.v === undefined || cell.v === null) {
+    return '';
+  }
+  return cell.v;
 }
 
 export async function parseShipmentWorkbook(
   arrayBuffer,
   configuredColumnNames = DEFAULT_SHIPMENT_COLUMN_CONFIG,
 ) {
+  const byteLength =
+    arrayBuffer?.byteLength ?? arrayBuffer?.length ?? 0;
+  if (!arrayBuffer || byteLength === 0) {
+    throw new Error('File Shipment trống hoặc không hợp lệ.');
+  }
+
   const columnConfig = normalizeColumnConfig(configuredColumnNames);
 
   const metadata = XLSX.read(arrayBuffer, {
@@ -162,8 +271,9 @@ export async function parseShipmentWorkbook(
     ) ||
     metadata.SheetNames[0];
 
+  // Fast path: skip formulas, styles, HTML, formatted text, number formats & VBA
   const workbook = XLSX.read(arrayBuffer, {
-    type: 'array',
+    ...FAST_READ_OPTIONS,
     sheets: [sheetName],
   });
   const worksheet = workbook.Sheets[sheetName];
@@ -171,40 +281,43 @@ export async function parseShipmentWorkbook(
     throw new Error(`Không đọc được sheet "${sheetName}".`);
   }
 
-  const rows = XLSX.utils.sheet_to_json(worksheet, {
-    header: 1,
-    raw: true,
-    defval: '',
-    blankrows: true,
-  });
-  const headerRowIndex = findHeaderRow(rows, columnConfig);
-  const headers = rows[headerRowIndex].map(normalizeHeader);
-  const dnColumn = findColumnIndex(headers, columnConfig.dn);
-  const gpnColumn = findColumnIndex(headers, columnConfig.gpn);
-  const dateColumn = findColumnIndex(headers, columnConfig.date);
-  const dateColumnName = String(rows[headerRowIndex][dateColumn]).trim();
-  const quantityColumn = findColumnIndex(headers, columnConfig.quantity);
+  const {maxRow, headerRows} = inspectWorksheet(worksheet);
+  const {
+    headerRowIndex,
+    dnColumn,
+    gpnColumn,
+    dateColumn,
+    quantityColumn,
+    dateColumnName,
+  } = resolveHeaderMatch(headerRows, columnConfig);
+
+  const dnColLetter = XLSX.utils.encode_col(dnColumn);
+  const gpnColLetter = XLSX.utils.encode_col(gpnColumn);
+  const dateColLetter = XLSX.utils.encode_col(dateColumn);
+  const qtyColLetter = XLSX.utils.encode_col(quantityColumn);
+
   const pairs = new Map();
+  const dateCache = new Map();
+  let formulaWorksheet = null; // lazily loaded ONLY if a valid row has a blank quantity
   let matchedRows = 0;
   let skippedRows = 0;
   let missingDnRows = 0;
   let missingDateRows = 0;
 
-  for (
-    let rowIndex = headerRowIndex + 1;
-    rowIndex < rows.length;
-    rowIndex += 1
-  ) {
-    const row = rows[rowIndex];
-    const dn = String(row[dnColumn] ?? '').trim();
-    const gpn = String(row[gpnColumn] ?? '').trim();
-    const rawShipmentDate = row[dateColumn];
-    const rawQuantity = row[quantityColumn];
+  for (let rowIndex = headerRowIndex + 1; rowIndex <= maxRow; rowIndex += 1) {
+    const excelRow = rowIndex + 1;
+    const rawDn = readCellValue(worksheet, `${dnColLetter}${excelRow}`);
+    const rawGpn = readCellValue(worksheet, `${gpnColLetter}${excelRow}`);
+    const rawShipmentDate = readCellValue(worksheet, `${dateColLetter}${excelRow}`);
+    const rawQuantity = readCellValue(worksheet, `${qtyColLetter}${excelRow}`);
+
+    const dn = String(rawDn).trim();
+    const gpn = String(rawGpn).trim();
     if (
       !dn &&
       !gpn &&
-      (rawShipmentDate === '' || rawShipmentDate == null) &&
-      (rawQuantity === '' || rawQuantity == null)
+      String(rawShipmentDate).trim() === '' &&
+      String(rawQuantity).trim() === ''
     ) {
       continue;
     }
@@ -213,26 +326,45 @@ export async function parseShipmentWorkbook(
       if (gpn && !dn) missingDnRows += 1;
       continue;
     }
-    if (rawShipmentDate === '' || rawShipmentDate == null) {
+    if (rawShipmentDate === '' || String(rawShipmentDate).trim() === '') {
       skippedRows += 1;
       missingDateRows += 1;
       continue;
     }
 
-    let shipmentDate;
-    try {
-      shipmentDate = parseDate(rawShipmentDate);
-    } catch (error) {
-      throw new Error(`Dòng ${rowIndex + 1}: ${error.message}`);
+    const cacheKey =
+      rawShipmentDate instanceof Date
+        ? `d:${rawShipmentDate.getTime()}`
+        : `${typeof rawShipmentDate}:${rawShipmentDate}`;
+    let shipmentDate = dateCache.get(cacheKey);
+    if (shipmentDate === undefined) {
+      try {
+        shipmentDate = parseDate(rawShipmentDate);
+      } catch (error) {
+        throw new Error(`Dòng ${excelRow}: ${error.message}`);
+      }
+      dateCache.set(cacheKey, shipmentDate);
     }
 
-    const quantityCell =
-      worksheet[XLSX.utils.encode_cell({r: rowIndex, c: quantityColumn})];
     const quantity = parseQuantity(rawQuantity);
-    if (quantity == null && quantityCell && quantityCell.f) {
-      throw new Error(
-        `Dòng ${rowIndex + 1}: công thức SHIPPING QTY chưa có giá trị tính sẵn; hãy mở và lưu lại file trong Excel rồi thử lại.`,
-      );
+    if (quantity == null) {
+      // Lazy single-time formula check preserves uncached-formula warning without slowing normal files
+      if (!formulaWorksheet) {
+        // `sheetStubs: true` is required so SheetJS exposes formula cells lacking cached values
+        const wbWithFormula = XLSX.read(arrayBuffer, {
+          ...FAST_READ_OPTIONS,
+          cellFormula: true,
+          sheetStubs: true,
+          sheets: [sheetName],
+        });
+        formulaWorksheet = wbWithFormula.Sheets[sheetName] || {};
+      }
+      const formulaCell = formulaWorksheet[`${qtyColLetter}${excelRow}`];
+      if (formulaCell && formulaCell.f) {
+        throw new Error(
+          `Dòng ${excelRow}: công thức SHIPPING QTY chưa có giá trị tính sẵn; hãy mở và lưu lại file trong Excel rồi thử lại.`,
+        );
+      }
     }
 
     const dnKey = normalizeKey(dn);

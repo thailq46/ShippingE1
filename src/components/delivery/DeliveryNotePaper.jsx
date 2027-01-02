@@ -423,9 +423,9 @@ export const DeliveryNotePaper = forwardRef(function DeliveryNotePaper(
             </tr>
 
             <tr className="dn-grid-header">
-              {layout.columns.map((column) => (
+              {layout.columns.map((column, cIdx) => (
                 <th
-                  key={column.key}
+                  key={`${column.key}-${cIdx}`}
                   dangerouslySetInnerHTML={{__html: column.label}}
                 />
               ))}
@@ -433,8 +433,8 @@ export const DeliveryNotePaper = forwardRef(function DeliveryNotePaper(
 
             {displayRows.map((row, rIdx) => (
               <tr className="dn-grid-row" key={rIdx}>
-                {layout.columns.map((column) => (
-                  <td key={column.key}>{row[column.key] ?? ''}</td>
+                {layout.columns.map((column, cIdx) => (
+                  <td key={`${column.key}-${cIdx}`}>{row[column.key] ?? ''}</td>
                 ))}
               </tr>
             ))}

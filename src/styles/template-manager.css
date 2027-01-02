@@ -104,9 +104,30 @@
 }
 
 .tm-group-card.active {
-  background: var(--bg-surface);
+  background: var(--primary-soft);
   border-color: var(--primary);
-  box-shadow: 0 4px 12px -6px rgba(108, 95, 230, 0.35);
+  box-shadow:
+    inset 3px 0 0 var(--primary),
+    0 6px 14px -6px rgba(var(--primary-rgb), 0.3);
+}
+
+.tm-group-card.active:hover {
+  background: var(--primary-soft);
+  border-color: var(--primary);
+}
+
+.tm-group-card.active .tm-group-name {
+  color: var(--primary);
+  font-weight: 700;
+}
+
+.tm-group-card.active .tm-ver-badge {
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+
+.tm-group-card.active .tm-group-meta {
+  color: var(--text-main);
 }
 
 .tm-group-top {
@@ -849,7 +870,13 @@
 }
 
 .tm-password-wrap input {
+  width: 100%;
   padding-right: 40px;
+}
+
+.tm-password-wrap input::-ms-reveal,
+.tm-password-wrap input::-ms-clear {
+  display: none;
 }
 
 .tm-eye-btn {

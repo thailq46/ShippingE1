@@ -66,7 +66,7 @@ export function PageSetupModal({
             Đóng
           </button>
           <button type="button" className="btn" onClick={handleReset}>
-            Mặc định (lề 0)
+            Khôi phục mặc định
           </button>
           <button
             type="button"
