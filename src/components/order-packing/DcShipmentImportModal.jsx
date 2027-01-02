@@ -66,6 +66,7 @@ export function DcShipmentImportModal({
   const fileRef = useRef(null);
   const rawFilesRef = useRef([]); // lưu mảng { name, buffer } để re-parse khi đổi mapping
   const workerRef = useRef(null);
+  const workerDisabledRef = useRef(false);
   const workerSeqRef = useRef(1);
   const pendingWorkerRef = useRef(new Map());
   const [parsing, setParsing] = useState(false);
@@ -102,46 +103,58 @@ export function DcShipmentImportModal({
   }, []);
 
   const parseOneFileAsync = async (entry, mappingToUse) => {
-    if (typeof Worker !== 'undefined') {
-      if (!workerRef.current) {
-        const w = new Worker(
-          new URL('../../workers/dcShipmentParser.worker.js', import.meta.url),
-          { type: 'module' },
-        );
-        w.onmessage = (event) => {
-          const { id, ok, result, error } = event.data || {};
-          const slot = pendingWorkerRef.current.get(id);
-          if (!slot) return;
-          pendingWorkerRef.current.delete(id);
-          if (ok) slot.resolve(result);
-          else slot.reject(new Error(error || 'Không đọc được file Shipment DC.'));
-        };
-        w.onerror = () => {
-          pendingWorkerRef.current.forEach((p) =>
-            p.reject(new Error('Worker đọc file Excel gặp lỗi.')),
+    if (!workerDisabledRef.current && typeof Worker !== 'undefined') {
+      try {
+        if (!workerRef.current) {
+          const w = new Worker(
+            new URL('../../workers/dcShipmentParser.worker.js', import.meta.url),
+            { type: 'module' },
           );
-          pendingWorkerRef.current.clear();
-          w.terminate();
-          workerRef.current = null;
-        };
-        workerRef.current = w;
-      }
+          w.onmessage = (event) => {
+            const { id, ok, result, error } = event.data || {};
+            const slot = pendingWorkerRef.current.get(id);
+            if (!slot) return;
+            pendingWorkerRef.current.delete(id);
+            if (ok) slot.resolve(result);
+            else slot.reject(new Error(error || 'Không đọc được file Shipment DC.'));
+          };
+          w.onerror = () => {
+            workerDisabledRef.current = true;
+            pendingWorkerRef.current.forEach((p) => {
+              const err = new Error('Worker đọc file Excel gặp lỗi.');
+              err.code = 'WORKER_UNAVAILABLE';
+              p.reject(err);
+            });
+            pendingWorkerRef.current.clear();
+            w.terminate();
+            workerRef.current = null;
+          };
+          workerRef.current = w;
+        }
 
-      const id = workerSeqRef.current++;
-      // Clone để transfer zero-copy sang worker mà vẫn giữ nguyên buffer gốc trong rawFilesRef khi re-parse
-      const transferableBuffer = entry.buffer.slice(0);
-      return new Promise((resolve, reject) => {
-        pendingWorkerRef.current.set(id, { resolve, reject });
-        workerRef.current.postMessage(
-          {
-            id,
-            arrayBuffer: transferableBuffer,
-            fileName: entry.name,
-            columnMapping: mappingToUse,
-          },
-          [transferableBuffer],
-        );
-      });
+        const id = workerSeqRef.current++;
+        // Clone để transfer zero-copy sang worker mà vẫn giữ nguyên buffer gốc trong rawFilesRef khi re-parse
+        const transferableBuffer = entry.buffer.slice(0);
+        return await new Promise((resolve, reject) => {
+          pendingWorkerRef.current.set(id, { resolve, reject });
+          workerRef.current.postMessage(
+            {
+              id,
+              arrayBuffer: transferableBuffer,
+              fileName: entry.name,
+              columnMapping: mappingToUse,
+            },
+            [transferableBuffer],
+          );
+        });
+      } catch (err) {
+        if (err?.code === 'WORKER_UNAVAILABLE' || !workerRef.current) {
+          workerDisabledRef.current = true;
+          await new Promise((resolve) => setTimeout(resolve, 0));
+          return parseDcShipmentFile(entry.buffer, entry.name, mappingToUse);
+        }
+        throw err;
+      }
     }
 
     await new Promise((resolve) => setTimeout(resolve, 0));

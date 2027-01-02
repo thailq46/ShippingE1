@@ -405,11 +405,12 @@ export async function parseShipmentWorkbook(
 }
 
 let sharedWorker = null;
+let workerDisabled = false;
 let workerRequestSeq = 0;
 const pendingWorkerRequests = new Map();
 
 function getShipmentWorker() {
-  if (typeof Worker === 'undefined') return null;
+  if (workerDisabled || typeof Worker === 'undefined') return null;
   if (sharedWorker) return sharedWorker;
   try {
     const worker = new Worker(
@@ -425,8 +426,11 @@ function getShipmentWorker() {
       else pending.reject(new Error(error || 'Không đọc được file Shipment.'));
     };
     worker.onerror = () => {
+      workerDisabled = true;
       pendingWorkerRequests.forEach((pending) => {
-        pending.reject(new Error('Lỗi luồng nền khi đọc file Shipment.'));
+        const err = new Error('Lỗi luồng nền khi đọc file Shipment.');
+        err.code = 'WORKER_UNAVAILABLE';
+        pending.reject(err);
       });
       pendingWorkerRequests.clear();
       worker.terminate();
@@ -435,6 +439,7 @@ function getShipmentWorker() {
     sharedWorker = worker;
     return worker;
   } catch {
+    workerDisabled = true;
     return null;
   }
 }
@@ -445,22 +450,30 @@ export async function parseShipmentWorkbookAsync(
 ) {
   const worker = getShipmentWorker();
   if (!worker) {
-    // Fallback if Web Workers are unavailable; yield once so loading UI can paint
+    // Fallback if Web Workers are unavailable or blocked (e.g., Apps Script HtmlService sandbox)
     await new Promise((resolve) => setTimeout(resolve, 0));
     return parseShipmentWorkbook(arrayBuffer, configuredColumnNames);
   }
-  return new Promise((resolve, reject) => {
-    workerRequestSeq += 1;
-    const id = workerRequestSeq;
-    const transferableBuffer = arrayBuffer.slice(0);
-    pendingWorkerRequests.set(id, {resolve, reject});
-    worker.postMessage(
-      {
-        id,
-        arrayBuffer: transferableBuffer,
-        columnConfig: configuredColumnNames,
-      },
-      [transferableBuffer],
-    );
-  });
+  try {
+    return await new Promise((resolve, reject) => {
+      workerRequestSeq += 1;
+      const id = workerRequestSeq;
+      const transferableBuffer = arrayBuffer.slice(0);
+      pendingWorkerRequests.set(id, {resolve, reject});
+      worker.postMessage(
+        {
+          id,
+          arrayBuffer: transferableBuffer,
+          columnConfig: configuredColumnNames,
+        },
+        [transferableBuffer],
+      );
+    });
+  } catch (err) {
+    if (err?.code === 'WORKER_UNAVAILABLE') {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      return parseShipmentWorkbook(arrayBuffer, configuredColumnNames);
+    }
+    throw err;
+  }
 }

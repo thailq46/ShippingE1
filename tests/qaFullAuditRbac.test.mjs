@@ -520,6 +520,21 @@ test('SEC-BUG-012 [LOW]: LoginModal handleToggleUserStatus must ask confirmation
 
 // ==================== C. REAL TRUNK EXCEL FIXTURES & ERROR HANDLING ====================
 
+test('Apps Script HtmlService sandbox: parseShipmentWorkbookAsync falls back to main thread when Worker fails', async () => {
+  const impSrc = readText('src/services/shipmentImporter.js');
+  assert.match(impSrc, /let workerDisabled = false;/);
+  assert.match(impSrc, /err\.code = 'WORKER_UNAVAILABLE';/);
+  assert.match(impSrc, /if \(err\?\.code === 'WORKER_UNAVAILABLE'\) \{[\s\S]*?return parseShipmentWorkbook\(arrayBuffer, configuredColumnNames\);/);
+
+  const dcSrc = readText('src/components/order-packing/DcShipmentImportModal.jsx');
+  assert.match(dcSrc, /const workerDisabledRef = useRef\(false\);/);
+  assert.match(dcSrc, /err\.code = 'WORKER_UNAVAILABLE';/);
+  assert.match(dcSrc, /return parseDcShipmentFile\(entry\.buffer, entry\.name, mappingToUse\);/);
+
+  const viteSrc = readText('vite.config.js');
+  assert.ok(viteSrc.includes('module'), 'vite.config.js must strip module type for inline IIFE workers');
+});
+
 test('TemplateModal exposes Đồng bộ button to everyone while gating Cài đặt đồng bộ to isSuperAdmin', () => {
   const modalSrc = readText('src/components/modals/TemplateModal.jsx');
   const syncIdx = modalSrc.indexOf('onClick={syncNow}');
