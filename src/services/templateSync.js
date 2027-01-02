@@ -47,6 +47,9 @@ function mapErrorCode(errorText) {
   if (code.includes('FAMILY_NOT_FOUND')) {
     return 'Không tìm thấy hãng tương ứng trên Google Sheets.';
   }
+  if (code.includes('CANNOT_DELETE_LAST_VERSION')) {
+    return 'Không thể xóa phiên bản duy nhất còn lại của mẫu biên bản.';
+  }
   if (code.includes('VERSION_NOT_FOUND')) {
     return 'Không tìm thấy phiên bản tương ứng của hãng trên Google Sheets.';
   }
@@ -212,6 +215,22 @@ export function deleteFamily(webAppUrl, apiKey, familyId, token = '') {
   return postRequest(webAppUrl, apiKey, {
     action: 'deleteFamily',
     familyId,
+    ...(trimmedToken ? {token: trimmedToken} : {}),
+  });
+}
+
+export function deleteVersion(
+  webAppUrl,
+  apiKey,
+  familyId,
+  versionId,
+  token = '',
+) {
+  const trimmedToken = String(token || '').trim();
+  return postRequest(webAppUrl, apiKey, {
+    action: 'deleteVersion',
+    familyId,
+    versionId,
     ...(trimmedToken ? {token: trimmedToken} : {}),
   });
 }

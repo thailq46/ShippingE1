@@ -803,7 +803,9 @@ function doPost(e) {
             ? String(existingFamily.match_keywords || '')
             : '';
 
-      // Server computes next version atomically under ScriptLock & uses UUID versionId
+      // Server computes next version atomically under ScriptLock & uses UUID versionId.
+      // Respect client's requested version as a floor so an unsynced local v1 + online v2
+      // never collapses into two v1 rows, while concurrent saves still bump to v(N+1).
       const versions = readRowsAsObjects(versionsSheet, VERSION_HEADERS);
       const maxVerInSheet = versions
         .filter((v) => String(v.family_id) === familyId)
@@ -811,7 +813,13 @@ function doPost(e) {
       const latestFromFamily = existingFamily
         ? Number(existingFamily.latest_version) || 0
         : 0;
-      const nextVersion = Math.max(maxVerInSheet, latestFromFamily) + 1;
+      const requestedVersionRaw = Math.floor(Number(body.version) || 0);
+      const requestedFloor =
+        Number.isFinite(requestedVersionRaw) && requestedVersionRaw > 0
+          ? requestedVersionRaw - 1
+          : 0;
+      const nextVersion =
+        Math.max(maxVerInSheet, latestFromFamily, requestedFloor) + 1;
       const requestedVersionId = String(body.versionId || '').trim();
       const idAlreadyTaken =
         requestedVersionId &&
@@ -935,6 +943,75 @@ function doPost(e) {
         data: {
           familyId: familyId,
           activeVersionId: activeVersionId,
+          updatedAt: nowIso,
+        },
+      });
+    }
+
+    if (action === 'deleteVersion') {
+      const auth = authenticateRequestToken(usersSheet, body.token, true);
+      if (!auth.ok) {
+        return jsonResponse({ok: false, error: auth.error});
+      }
+      const familyId = String(body.familyId || '').trim();
+      const versionId = String(body.versionId || '').trim();
+      if (!familyId || !versionId) {
+        return jsonResponse({ok: false, error: 'MISSING_FIELDS'});
+      }
+
+      const families = readRowsAsObjects(familiesSheet, FAMILY_HEADERS);
+      const existingFamily = families.find(
+        (f) => String(f.family_id) === familyId,
+      );
+      if (!existingFamily) {
+        return jsonResponse({ok: false, error: 'FAMILY_NOT_FOUND'});
+      }
+
+      const versions = readRowsAsObjects(versionsSheet, VERSION_HEADERS);
+      const familyVersions = versions.filter(
+        (v) => String(v.family_id) === familyId,
+      );
+      const targetVersion = familyVersions.find(
+        (v) => String(v.version_id) === versionId,
+      );
+      if (!targetVersion) {
+        return jsonResponse({ok: false, error: 'VERSION_NOT_FOUND'});
+      }
+      if (familyVersions.length <= 1) {
+        return jsonResponse({ok: false, error: 'CANNOT_DELETE_LAST_VERSION'});
+      }
+
+      versionsSheet.deleteRow(targetVersion._rowNumber);
+
+      const remaining = familyVersions
+        .filter((v) => String(v.version_id) !== versionId)
+        .sort(function (a, b) {
+          const dv = (Number(b.version) || 0) - (Number(a.version) || 0);
+          if (dv !== 0) return dv;
+          return String(b.created_at || '').localeCompare(
+            String(a.created_at || ''),
+          );
+        });
+
+      const nextLatestVersion = Number(remaining[0].version) || 1;
+      const wasActive =
+        String(existingFamily.active_version_id || '') === versionId;
+      const nextActiveVersionId = wasActive
+        ? String(remaining[0].version_id)
+        : String(existingFamily.active_version_id || remaining[0].version_id);
+
+      familiesSheet
+        .getRange(existingFamily._rowNumber, 4, 1, 3)
+        .setValues([[nextActiveVersionId, nextLatestVersion, nowIso]]);
+
+      return jsonResponse({
+        ok: true,
+        data: {
+          familyId: familyId,
+          deletedVersionId: versionId,
+          deletedVersionNumber: Number(targetVersion.version) || 0,
+          activeVersionId: nextActiveVersionId,
+          latestVersion: nextLatestVersion,
           updatedAt: nowIso,
         },
       });

@@ -130,6 +130,22 @@
   color: var(--text-main);
 }
 
+.tm-group-card.is-draft-new {
+  border-style: dashed;
+}
+
+.tm-ver-badge.is-draft {
+  background: var(--amber-soft);
+  color: var(--amber-text);
+  border: 1px solid var(--amber-border);
+}
+
+.tm-sync-chip.draft {
+  background: var(--amber-soft);
+  color: var(--amber-text);
+  border: 1px solid var(--amber-border);
+}
+
 .tm-group-top {
   display: flex;
   align-items: center;
@@ -997,6 +1013,25 @@ body.tm-is-dragging * {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+.tm-version-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.tm-version-delete-btn {
+  border-color: rgba(225, 29, 72, 0.25);
+  color: var(--rose);
+  background: transparent;
+}
+
+.tm-version-delete-btn:hover:not(:disabled) {
+  background: var(--rose-soft);
+  border-color: rgba(225, 29, 72, 0.45);
+  color: var(--rose);
 }
 
 .tm-version-num {

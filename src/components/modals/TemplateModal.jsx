@@ -24,6 +24,7 @@ import {
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
   DATA_FIELD_OPTIONS,
+  buildBlankSchema,
   cloneSchema,
   rebuildQuantityCells,
 } from '../../data/defaultTemplates';
@@ -56,6 +57,7 @@ function sourceTypeLabel(sourceType) {
 function syncStatusMeta(status) {
   if (status === 'synced') return {className: 'synced', label: 'Đã đồng bộ'};
   if (status === 'pending') return {className: 'pending', label: 'Chờ đồng bộ'};
+  if (status === 'draft') return {className: 'draft', label: 'Chưa lưu'};
   return {className: 'local', label: 'Lưu cục bộ'};
 }
 
@@ -79,9 +81,10 @@ export function TemplateModal({
     syncBusy,
     syncMessage,
     updateSyncConfig,
-    createFamily,
+    createFamilyWithVersion,
     duplicateFamily,
     removeFamily,
+    removeVersion,
     saveNewVersion,
     parseExcelTemplate,
     restoreVersion,
@@ -93,6 +96,7 @@ export function TemplateModal({
   } = manager;
 
   const [activeTab, setActiveTab] = useState('editor');
+  const [isCreatingNew, setIsCreatingNew] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [draftName, setDraftName] = useState('');
   const [draftKeywords, setDraftKeywords] = useState('');
@@ -187,7 +191,13 @@ export function TemplateModal({
   }, [familyVersions, selectedFamily]);
 
   useEffect(() => {
-    if (!open || !selectedFamily || !activeVersionObj) return;
+    if (!open) {
+      setIsCreatingNew(false);
+    }
+  }, [open]);
+
+  useEffect(() => {
+    if (!open || isCreatingNew || !selectedFamily || !activeVersionObj) return;
     setDraftName(selectedFamily.name);
     setDraftKeywords((selectedFamily.matchKeywords || []).join(', '));
     const cloned = cloneSchema(activeVersionObj.schema);
@@ -202,7 +212,7 @@ export function TemplateModal({
     setValidationError('');
     setChangeNote('');
     setAuthor(resolvedDefaultAuthor);
-  }, [open, selectedFamilyId, activeVersionObj?.versionId, resolvedDefaultAuthor]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [open, isCreatingNew, selectedFamilyId, activeVersionObj?.versionId, resolvedDefaultAuthor]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!isAdmin && activeTab === 'sync') {
@@ -575,22 +585,34 @@ export function TemplateModal({
 
     try {
       const parsed = await parseExcelTemplate(file);
-      setDraftSchema(parsed.draftSchema);
+      const blankSchema = parsed.draftSchema;
+      setDraftSchema(blankSchema);
       setColRowIds(
         Array.from(
-          {length: parsed.draftSchema?.columns?.length || 0},
+          {length: blankSchema?.columns?.length || 0},
           () => nextColRowId(),
         ),
       );
       setDraftRawFile(parsed.rawFile);
       setDraftSourceType('uploaded_xlsx');
       setParserWarnings(parsed.warnings || []);
-      if (!changeNote.trim()) {
+
+      const detectedName = String(blankSchema?.displayForwarder || '').trim();
+      const isPlaceholderName =
+        !draftName.trim() || /^Hãng mới \d+$/i.test(draftName.trim());
+      if (detectedName && (isCreatingNew || isPlaceholderName)) {
+        setDraftName(detectedName);
+        setDraftKeywords(detectedName.toLowerCase());
+      }
+
+      if (isCreatingNew) {
+        setChangeNote(`Khởi tạo từ file ${file.name}`);
+      } else if (!changeNote.trim()) {
         setChangeNote(`Cập nhật cấu trúc từ file ${file.name}`);
       }
       setParserStatus({
         type: 'success',
-        message: `Đã trích xuất ${parsed.draftSchema.columns.length} cột từ "${file.name}" (Sheet: ${parsed.sheetName}, dòng tiêu đề: ${parsed.headerRowNumber}). Kiểm tra lại trước khi bấm Lưu.`,
+        message: `Đã trích xuất ${blankSchema.columns.length} cột từ "${file.name}" (Sheet: ${parsed.sheetName}, dòng tiêu đề: ${parsed.headerRowNumber}). Kiểm tra lại trước khi bấm Lưu.`,
       });
     } catch (error) {
       setParserStatus({
@@ -605,13 +627,43 @@ export function TemplateModal({
     }
   };
 
+  const startCreateNew = () => {
+    dragCleanupRef.current?.();
+    const blank = buildBlankSchema('');
+    setIsCreatingNew(true);
+    setActiveTab('editor');
+    setDraftName('');
+    setDraftKeywords('');
+    setDraftSchema(blank);
+    setColRowIds(
+      Array.from({length: blank.columns.length}, () => nextColRowId()),
+    );
+    setDraftRawFile(null);
+    setDraftSourceType('manual_edit');
+    setParserWarnings([]);
+    setParserStatus(null);
+    setValidationError('');
+    setChangeNote('Khởi tạo mẫu mới');
+    setAuthor(resolvedDefaultAuthor);
+  };
+
+  const cancelCreateNew = () => {
+    dragCleanupRef.current?.();
+    setIsCreatingNew(false);
+    setValidationError('');
+    setParserWarnings([]);
+    setParserStatus(null);
+    setDraftRawFile(null);
+    setDraftSourceType('manual_edit');
+  };
+
   const handleSaveVersion = async () => {
-    if (!selectedFamily || !draftSchema || isSaving) return;
+    if (!draftSchema || isSaving) return;
+    if (!isCreatingNew && !selectedFamily) return;
     setValidationError('');
     setIsSaving(true);
     try {
-      const res = await saveNewVersion({
-        familyId: selectedFamily.familyId,
+      const payload = {
         name: draftName,
         matchKeywords: draftKeywords,
         schema: {
@@ -623,11 +675,18 @@ export function TemplateModal({
         createdByEmail: currentUser?.email || '',
         sourceType: draftSourceType,
         rawFile: draftRawFile,
-      });
+      };
+      const res = isCreatingNew
+        ? await createFamilyWithVersion(payload)
+        : await saveNewVersion({
+            familyId: selectedFamily.familyId,
+            ...payload,
+          });
       if (!res.ok) {
         setValidationError(res.error || 'Dữ liệu chưa hợp lệ.');
         return;
       }
+      setIsCreatingNew(false);
       setChangeNote('');
       setDraftRawFile(null);
       setDraftSourceType('manual_edit');
@@ -704,10 +763,7 @@ export function TemplateModal({
               type="button"
               className="btn btn-sm btn-primary"
               style={{width: '100%'}}
-              onClick={async () => {
-                await createFamily();
-                setActiveTab('editor');
-              }}
+              onClick={startCreateNew}
             >
               <Plus size={15} />
               Thêm mẫu mới
@@ -715,8 +771,26 @@ export function TemplateModal({
           </div>
 
           <div className="tm-group-list">
+            {isCreatingNew && (
+              <div className="tm-group-card active is-draft-new">
+                <div className="tm-group-top">
+                  <span
+                    className="tm-group-name"
+                    title={draftName.trim() || 'Mẫu mới (chưa lưu)'}
+                  >
+                    {draftName.trim() || 'Mẫu mới (chưa lưu)'}
+                  </span>
+                  <span className="tm-ver-badge is-draft">Nháp</span>
+                </div>
+                <div className="tm-group-meta">
+                  <span>{draftSchema?.columns?.length || 0} cột</span>
+                  <span className="tm-sync-chip draft">Chưa lưu</span>
+                </div>
+              </div>
+            )}
             {filteredFamilies.map((family) => {
-              const isActive = family.familyId === selectedFamily?.familyId;
+              const isActive =
+                !isCreatingNew && family.familyId === selectedFamily?.familyId;
               const famVers = getVersionsForFamily(family.familyId);
               const verObj =
                 famVers.find((v) => v.versionId === family.activeVersionId) ||
@@ -730,10 +804,14 @@ export function TemplateModal({
                   role="button"
                   tabIndex={0}
                   className={`tm-group-card${isActive ? ' active' : ''}`}
-                  onClick={() => setSelectedFamilyId(family.familyId)}
+                  onClick={() => {
+                    setIsCreatingNew(false);
+                    setSelectedFamilyId(family.familyId);
+                  }}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();
+                      setIsCreatingNew(false);
                       setSelectedFamilyId(family.familyId);
                     }
                   }}
@@ -760,6 +838,7 @@ export function TemplateModal({
                       className="tm-mini-action"
                       onClick={async (e) => {
                         e.stopPropagation();
+                        setIsCreatingNew(false);
                         await duplicateFamily(family.familyId);
                         setActiveTab('editor');
                       }}
@@ -804,24 +883,40 @@ export function TemplateModal({
 
         {/* ================= RIGHT WORKSPACE ================= */}
         <div className="tm-main">
-          {selectedFamily && (
+          {(isCreatingNew || selectedFamily) && (
             <>
               <div className="tm-main-header">
                 <div className="tm-main-title-row">
                   <div className="tm-main-title">
-                    <h4>{selectedFamily.name}</h4>
-                    <span className="tm-ver-badge">
-                      v{activeVersionObj?.version || 1} · Đang dùng
-                    </span>
-                    <span
-                      className={`tm-sync-chip ${syncStatusMeta(selectedFamily.syncStatus).className}`}
-                    >
-                      {syncStatusMeta(selectedFamily.syncStatus).label}
-                    </span>
+                    <h4>
+                      {isCreatingNew
+                        ? draftName.trim() || 'Tạo mẫu biên bản mới'
+                        : selectedFamily.name}
+                    </h4>
+                    {isCreatingNew ? (
+                      <>
+                        <span className="tm-ver-badge is-draft">
+                          Nháp · Chưa lưu
+                        </span>
+                        <span className="tm-sync-chip draft">Chưa đồng bộ</span>
+                      </>
+                    ) : (
+                      <>
+                        <span className="tm-ver-badge">
+                          v{activeVersionObj?.version || 1} · Đang dùng
+                        </span>
+                        <span
+                          className={`tm-sync-chip ${syncStatusMeta(selectedFamily.syncStatus).className}`}
+                        >
+                          {syncStatusMeta(selectedFamily.syncStatus).label}
+                        </span>
+                      </>
+                    )}
                   </div>
                   <span className="tm-main-sub">
-                    Mã: {selectedFamily.familyId} · {familyVersions.length}{' '}
-                    phiên bản
+                    {isCreatingNew
+                      ? 'Điền thông tin hoặc tải Excel mẫu, sau đó bấm "Lưu & tạo v1"'
+                      : `Mã: ${selectedFamily.familyId} · ${familyVersions.length} phiên bản`}
                   </span>
                 </div>
 
@@ -836,16 +931,18 @@ export function TemplateModal({
                     <SlidersHorizontal size={15} />
                     Cấu hình biên bản
                   </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={activeTab === 'history'}
-                    className={`tm-tab${activeTab === 'history' ? ' active' : ''}`}
-                    onClick={() => setActiveTab('history')}
-                  >
-                    <History size={15} />
-                    Lịch sử phiên bản ({familyVersions.length})
-                  </button>
+                  {!isCreatingNew && (
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={activeTab === 'history'}
+                      className={`tm-tab${activeTab === 'history' ? ' active' : ''}`}
+                      onClick={() => setActiveTab('history')}
+                    >
+                      <History size={15} />
+                      Lịch sử phiên bản ({familyVersions.length})
+                    </button>
+                  )}
                   {isAdmin && (
                     <button
                       type="button"
@@ -1374,14 +1471,25 @@ export function TemplateModal({
                     </div>
 
                     <div className="tm-footer-btns">
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        onClick={handleApplyPreview}
-                      >
-                        <Eye size={14} />
-                        Áp dụng xem thử
-                      </button>
+                      {isCreatingNew ? (
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          disabled={isSaving}
+                          onClick={cancelCreateNew}
+                        >
+                          Hủy tạo mới
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={handleApplyPreview}
+                        >
+                          <Eye size={14} />
+                          Áp dụng xem thử
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="btn btn-sm btn-primary"
@@ -1393,7 +1501,9 @@ export function TemplateModal({
                         ) : (
                           <Save size={14} />
                         )}
-                        Lưu thành v{nextVersionNumber}
+                        {isCreatingNew
+                          ? 'Lưu & tạo v1'
+                          : `Lưu thành v${nextVersionNumber}`}
                       </button>
                     </div>
                   </div>
@@ -1439,21 +1549,53 @@ export function TemplateModal({
                               </span>
                             </div>
 
-                            {!isActive && (
-                              <button
-                                type="button"
-                                className="btn btn-sm btn-soft"
-                                onClick={() =>
-                                  restoreVersion(
-                                    selectedFamily.familyId,
-                                    ver.versionId,
-                                  )
-                                }
-                              >
-                                <RotateCcw size={13} />
-                                Dùng lại bản này
-                              </button>
-                            )}
+                            <div className="tm-version-actions">
+                              {!isActive && (
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-soft"
+                                  onClick={() =>
+                                    restoreVersion(
+                                      selectedFamily.familyId,
+                                      ver.versionId,
+                                    )
+                                  }
+                                >
+                                  <RotateCcw size={13} />
+                                  Dùng lại bản này
+                                </button>
+                              )}
+                              {isAdmin && familyVersions.length > 1 && (
+                                <button
+                                  type="button"
+                                  className="btn btn-sm tm-version-delete-btn"
+                                  title={`Xóa phiên bản v${ver.version}`}
+                                  onClick={async () => {
+                                    const fallbackVer = familyVersions.find(
+                                      (v) => v.versionId !== ver.versionId,
+                                    );
+                                    const ok = await confirm({
+                                      title: 'Xóa phiên bản mẫu',
+                                      message: isActive
+                                        ? `Xóa phiên bản v${ver.version} của "${selectedFamily.name}"? Bản này đang được sử dụng — hệ thống sẽ tự chuyển về v${fallbackVer?.version || 1}.`
+                                        : `Xóa vĩnh viễn phiên bản v${ver.version} của "${selectedFamily.name}"?`,
+                                      variant: 'danger',
+                                      confirmText: `Xóa v${ver.version}`,
+                                      cancelText: 'Hủy',
+                                    });
+                                    if (ok) {
+                                      await removeVersion(
+                                        selectedFamily.familyId,
+                                        ver.versionId,
+                                      );
+                                    }
+                                  }}
+                                >
+                                  <Trash2 size={13} />
+                                  Xóa v{ver.version}
+                                </button>
+                              )}
+                            </div>
                           </div>
 
                           <p className="tm-version-note">{ver.changeNote}</p>

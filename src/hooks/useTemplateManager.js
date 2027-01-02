@@ -344,6 +344,190 @@ export function useTemplateManager(showToast, auth = null) {
     [auth?.user?.displayName, auth?.user?.email, auth?.user?.username, families.length, showToast, storageMode],
   );
 
+  // Flow 2b: Atomically create a brand-new family with its FIRST real v1 (no garbage placeholder v1)
+  const createFamilyWithVersion = useCallback(
+    async ({
+      name,
+      matchKeywords,
+      schema,
+      changeNote,
+      createdBy,
+      createdByEmail,
+      sourceType = 'manual_edit',
+      rawFile = null,
+    }) => {
+      const trimmedName = String(name || schema?.displayForwarder || '').trim();
+      const trimmedNote = String(changeNote || '').trim();
+      if (!trimmedName) {
+        return {ok: false, error: 'Tên hãng hiển thị không được để trống.'};
+      }
+      if (!Array.isArray(schema?.columns) || schema.columns.length === 0) {
+        return {ok: false, error: 'Cần ít nhất 1 cột trong bảng hàng hóa.'};
+      }
+      if (!trimmedNote) {
+        return {
+          ok: false,
+          error: 'Vui lòng nhập Ghi chú thay đổi trước khi lưu.',
+        };
+      }
+
+      const keywords = Array.isArray(matchKeywords)
+        ? matchKeywords.map((k) => k.trim()).filter(Boolean)
+        : String(matchKeywords || '')
+            .split(',')
+            .map((k) => k.trim())
+            .filter(Boolean);
+
+      const familyId = generateTemplateFamilyId();
+      const versionId = generateTemplateVersionId();
+      const nowIso = new Date().toISOString();
+      const cfg = syncConfigRef.current;
+      const hasRemote = Boolean(cfg.webAppUrl?.trim());
+      const initialStatus = hasRemote ? 'pending' : 'local';
+      const resolvedAuthor = String(
+        createdBy ||
+          auth?.user?.displayName ||
+          auth?.user?.username ||
+          cfg.defaultAuthor ||
+          'Admin',
+      ).trim();
+      const resolvedEmail = String(
+        createdByEmail || auth?.user?.email || '',
+      ).trim();
+
+      const newFamily = {
+        familyId,
+        name: trimmedName,
+        matchKeywords:
+          keywords.length > 0 ? keywords : [trimmedName.toLowerCase()],
+        activeVersionId: versionId,
+        latestVersion: 1,
+        updatedAt: nowIso,
+        syncStatus: initialStatus,
+      };
+      const newVersion = {
+        versionId,
+        familyId,
+        version: 1,
+        sourceType,
+        changeNote: trimmedNote,
+        createdBy: resolvedAuthor,
+        createdByEmail: resolvedEmail,
+        createdAt: nowIso,
+        schema: cloneSchema(schema),
+        rawFileUrl: '',
+        rawFile,
+        syncStatus: initialStatus,
+      };
+
+      await Promise.all([
+        templateStorage.saveFamily(newFamily),
+        templateStorage.saveVersion(newVersion),
+      ]);
+      setFamilies((prev) => [newFamily, ...prev]);
+      setVersions((prev) => [newVersion, ...prev]);
+      setSelectedFamilyId(familyId);
+      setBlankPreviewVersionByFamily((prev) => ({
+        ...prev,
+        [familyId]: versionId,
+      }));
+      if (createdBy && String(createdBy).trim() !== cfg.defaultAuthor) {
+        updateSyncConfig({defaultAuthor: String(createdBy).trim()});
+      }
+
+      showToast?.(
+        `Đã tạo "${trimmedName}" v1 (${storageMode}${hasRemote ? ' · đang đồng bộ...' : ''}).`,
+      );
+
+      if (hasRemote) {
+        try {
+          const remoteRes = await templateSync.createVersion(
+            cfg.webAppUrl,
+            cfg.apiKey,
+            {
+              familyId,
+              versionId,
+              version: 1,
+              name: newFamily.name,
+              matchKeywords: newFamily.matchKeywords,
+              sourceType,
+              changeNote: trimmedNote,
+              createdBy: newVersion.createdBy,
+              createdByEmail: newVersion.createdByEmail,
+              schema: newVersion.schema,
+              setActive: true,
+              rawFile,
+            },
+          );
+          const serverVersion = {
+            ...remoteRes.version,
+            rawFile,
+            syncStatus: 'synced',
+          };
+          const serverFamily = {
+            ...remoteRes.family,
+            syncStatus: 'synced',
+          };
+          if (serverVersion.versionId !== versionId) {
+            await templateStorage.deleteVersion(versionId);
+          }
+          await Promise.all([
+            templateStorage.saveFamily(serverFamily),
+            templateStorage.saveVersion(serverVersion),
+          ]);
+          setFamilies((prev) =>
+            prev.map((f) => (f.familyId === familyId ? serverFamily : f)),
+          );
+          setVersions((prev) => [
+            serverVersion,
+            ...prev.filter(
+              (v) =>
+                v.versionId !== versionId &&
+                v.versionId !== serverVersion.versionId,
+            ),
+          ]);
+          setBlankPreviewVersionByFamily((prev) => ({
+            ...prev,
+            [familyId]: serverFamily.activeVersionId,
+          }));
+          updateSyncConfig({lastSyncedAt: new Date().toISOString()});
+          if (remoteRes?.rawFileError) {
+            setSyncMessage(
+              `Đã đồng bộ ${serverFamily.name} v${serverVersion.version}, nhưng lưu file gốc lên Drive lỗi: ${remoteRes.rawFileError}`,
+            );
+            showToast?.(
+              `Đã đồng bộ "${serverFamily.name}" v${serverVersion.version}, nhưng chưa lưu được file Excel gốc lên Drive.`,
+            );
+          } else {
+            setSyncMessage(
+              `Đã tạo & đồng bộ "${serverFamily.name}" v${serverVersion.version} lên Google Sheets.`,
+            );
+            showToast?.(
+              `Đã tạo & đồng bộ "${serverFamily.name}" v${serverVersion.version} lên Google Sheets.`,
+            );
+          }
+          return {ok: true, family: serverFamily, version: serverVersion};
+        } catch (error) {
+          const msg = error instanceof Error ? error.message : 'Lỗi mạng';
+          setSyncMessage(
+            `Đã tạo cục bộ v1 nhưng chưa đẩy được lên Sheets: ${msg}`,
+          );
+          showToast?.(`Đã tạo cục bộ v1 (chờ đồng bộ): ${msg}`);
+        }
+      }
+
+      return {ok: true, family: newFamily, version: newVersion};
+    },
+    [
+      auth?.user?.displayName,
+      auth?.user?.email,
+      auth?.user?.username,
+      showToast,
+      storageMode,
+      updateSyncConfig,
+    ],
+  );
+
   const duplicateFamily = useCallback(
     async (sourceFamilyId) => {
       const source = families.find((f) => f.familyId === sourceFamilyId);
@@ -423,6 +607,7 @@ export function useTemplateManager(showToast, auth = null) {
           {
             familyId,
             versionId,
+            version: 1,
             name: newFamily.name,
             matchKeywords: newFamily.matchKeywords,
             sourceType: newVersion.sourceType,
@@ -549,6 +734,120 @@ export function useTemplateManager(showToast, auth = null) {
     ],
   );
 
+  const removeVersion = useCallback(
+    async (familyId, versionId) => {
+      if (!auth?.isAdmin || !auth?.token) {
+        showToast?.(
+          'Chỉ tài khoản Admin đã đăng nhập mới có quyền xóa phiên bản.',
+        );
+        return false;
+      }
+      const targetFamily = familiesRef.current.find(
+        (f) => f.familyId === familyId,
+      );
+      if (!targetFamily) return false;
+
+      const familyVers = versionsRef.current
+        .filter((v) => v.familyId === familyId)
+        .sort((a, b) => {
+          const dv = (Number(b.version) || 0) - (Number(a.version) || 0);
+          if (dv !== 0) return dv;
+          return String(b.createdAt || '').localeCompare(
+            String(a.createdAt || ''),
+          );
+        });
+      const targetVer = familyVers.find((v) => v.versionId === versionId);
+      if (!targetVer) return false;
+      if (familyVers.length <= 1) {
+        showToast?.(
+          'Không thể xóa phiên bản duy nhất còn lại của mẫu biên bản.',
+        );
+        return false;
+      }
+
+      const remaining = familyVers.filter((v) => v.versionId !== versionId);
+      const wasActive = targetFamily.activeVersionId === versionId;
+      const nextActiveVersionId = wasActive
+        ? remaining[0].versionId
+        : targetFamily.activeVersionId;
+      const nextLatestVersion = Number(remaining[0].version) || 1;
+      const nowIso = new Date().toISOString();
+      const cfg = syncConfigRef.current;
+      const hasRemote = Boolean(cfg.webAppUrl?.trim());
+
+      const updatedFamily = {
+        ...targetFamily,
+        activeVersionId: nextActiveVersionId,
+        latestVersion: nextLatestVersion,
+        updatedAt: nowIso,
+        syncStatus: hasRemote ? 'pending' : 'local',
+      };
+
+      await Promise.all([
+        templateStorage.deleteVersion(versionId),
+        templateStorage.saveFamily(updatedFamily),
+      ]);
+      setVersions((prev) => prev.filter((v) => v.versionId !== versionId));
+      setFamilies((prev) =>
+        prev.map((f) => (f.familyId === familyId ? updatedFamily : f)),
+      );
+      if (wasActive) {
+        setBlankPreviewVersionByFamily((prev) => ({
+          ...prev,
+          [familyId]: nextActiveVersionId,
+        }));
+      }
+      showToast?.(
+        `Đã xóa v${targetVer.version} của "${targetFamily.name}"${wasActive ? ` (tự chuyển về v${remaining[0].version})` : ''}.`,
+      );
+
+      if (hasRemote) {
+        try {
+          const remoteRes = await templateSync.deleteVersion(
+            cfg.webAppUrl,
+            cfg.apiKey,
+            familyId,
+            versionId,
+            auth.token,
+          );
+          const syncedFamily = {
+            ...updatedFamily,
+            activeVersionId:
+              remoteRes?.activeVersionId || nextActiveVersionId,
+            latestVersion:
+              Number(remoteRes?.latestVersion) || nextLatestVersion,
+            updatedAt: remoteRes?.updatedAt || nowIso,
+            syncStatus: 'synced',
+          };
+          await templateStorage.saveFamily(syncedFamily);
+          setFamilies((prev) =>
+            prev.map((f) => (f.familyId === familyId ? syncedFamily : f)),
+          );
+          if (wasActive) {
+            setBlankPreviewVersionByFamily((prev) => ({
+              ...prev,
+              [familyId]: syncedFamily.activeVersionId,
+            }));
+          }
+          updateSyncConfig({lastSyncedAt: new Date().toISOString()});
+          setSyncMessage(
+            `Đã xóa v${targetVer.version} của "${targetFamily.name}" trên cả Google Sheets.`,
+          );
+        } catch (error) {
+          const msg = error instanceof Error ? error.message : 'lỗi mạng';
+          setSyncMessage(
+            `Đã xóa v${targetVer.version} cục bộ nhưng chưa xóa được trên Sheets: ${msg}`,
+          );
+          showToast?.(
+            `Đã xóa cục bộ; chưa xóa được phiên bản trên Sheets (${msg}).`,
+          );
+        }
+      }
+      return true;
+    },
+    [auth?.isAdmin, auth?.token, showToast, updateSyncConfig],
+  );
+
   // Flow 2: Save manual edit or uploaded Excel as immutable v(N+1)
   const saveNewVersion = useCallback(
     async ({
@@ -671,6 +970,7 @@ export function useTemplateManager(showToast, auth = null) {
             {
               familyId,
               versionId,
+              version: nextVersion,
               name: optimisticFamily.name,
               matchKeywords: optimisticFamily.matchKeywords,
               sourceType,
@@ -1008,8 +1308,10 @@ export function useTemplateManager(showToast, auth = null) {
     matchFamilyByForwarder,
     getSchemaForTrip,
     createFamily,
+    createFamilyWithVersion,
     duplicateFamily,
     removeFamily,
+    removeVersion,
     saveNewVersion,
     parseExcelTemplate,
     restoreVersion,
