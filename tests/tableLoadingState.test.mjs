@@ -27,7 +27,7 @@ test('TableLoadingSkeleton has proper accessibility attributes and shimmer rows 
   assert.doesNotMatch(block, /Chưa có dữ liệu/);
 });
 
-test('Plan/PK/Summary empty state hides dropzone and Làm từ file DC button while syncing', () => {
+test('Plan/PK/Summary empty state hides dropzone while syncing, separates error vs clean empty state (no duplicate buttons)', () => {
   const anchor = PAGE_SRC.indexOf('Loading Skeleton or Empty State when no Plan ship data');
   const tab1 = PAGE_SRC.indexOf('TAB 1: PLAN SHIP');
   assert.ok(anchor > -1 && tab1 > anchor);
@@ -36,7 +36,26 @@ test('Plan/PK/Summary empty state hides dropzone and Làm từ file DC button wh
   assert.match(block, /store\.planRows\.length === 0/);
   assert.match(block, /store\.isSyncing \|\| store\.syncStatus === 'syncing' \?\s*\(\s*<TableLoadingSkeleton/);
   assert.match(block, /formatModelBadgeLabel\(store\.activeModel\)/);
-  assert.match(block, /\) : \(\s*<div className="op-dropzone">/);
+  assert.match(block, /store\.syncStatus === 'error' \?/);
+  assert.match(block, /op-empty-error/);
+  assert.match(block, /op-empty-clean/);
+  assert.doesNotMatch(block, /Làm từ file DC/);
+  assert.doesNotMatch(block, /Nhập tay 1 dòng/);
+  assert.doesNotMatch(block, /Cài đặt DB/);
+});
+
+test('useOrderPackingStore waits for loadModels() before initial sync (prevents CGY4 -> 4CS4 abort flash)', () => {
+  const storeSrc = fs.readFileSync(
+    new URL('../src/hooks/useOrderPackingStore.js', import.meta.url),
+    'utf8',
+  );
+  assert.match(storeSrc, /const \[modelsLoaded, setModelsLoaded\] = useState\(!isLiveDb\);/);
+  assert.match(storeSrc, /ORDER_PACKING_MODELS_CACHE/);
+  assert.match(storeSrc, /setIsLoadingModels\(false\);\s*setModelsLoaded\(true\);/);
+  assert.match(storeSrc, /if \(!isLiveDb \|\| !modelsLoaded\) return;/);
+  assert.match(storeSrc, /appLogger\.error\(\s*'orderPacking:sync'/);
+  assert.match(storeSrc, /void appLogger\.flush\(\);/);
+  assert.match(storeSrc, /appLogger\.error\('orderPacking:saveModel'/);
 });
 
 test('Master A1 tab shows compact TableLoadingSkeleton while syncing and op-empty otherwise', () => {

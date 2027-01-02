@@ -233,14 +233,27 @@ export function createLogger(options = {}) {
       if (!res || res.ok === false) {
         throw new Error(`HTTP_${res?.status || 'ERR'}`);
       }
+      // Apps Script always returns HTTP 200 even on logical errors ({ok: false, error})
+      if (typeof res.json === 'function') {
+        const json = await res.json().catch(() => null);
+        if (json && json.ok === false) {
+          throw new Error(`APPS_SCRIPT_${String(json.error || 'UNKNOWN')}`);
+        }
+        if (json && json.data && json.data.ok === false) {
+          throw new Error(`DRIVE_LOG_${String(json.data.error || 'UNKNOWN')}`);
+        }
+      }
       return {ok: true, sent: batch.length};
-    } catch {
+    } catch (err) {
+      if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+        console.warn('[appLogger] Failed to send logs to Drive:', err?.message || err);
+      }
       // Non-blocking: requeue once at front without overflowing maxQueueSize
       const remainingSpace = Math.max(0, maxQueueSize - queue.length);
       if (remainingSpace > 0) {
         queue = batch.slice(-remainingSpace).concat(queue);
       }
-      return {ok: false, sent: 0};
+      return {ok: false, sent: 0, error: err?.message || String(err)};
     } finally {
       inFlight = false;
       if (!destroyed && queue.length > 0 && !keepalive) {

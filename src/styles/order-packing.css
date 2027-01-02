@@ -254,6 +254,92 @@
   justify-content: center;
 }
 
+.op-dropzone.op-empty-clean,
+.op-dropzone.op-empty-error {
+  padding: 52px 24px;
+  gap: 10px;
+  border-radius: 16px;
+  cursor: default;
+  transform: none;
+}
+
+.op-dropzone.op-empty-clean {
+  border: 1px dashed var(--border-strong);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--bg-subtle) 65%, var(--bg-surface)) 0%,
+    var(--bg-surface) 100%
+  );
+}
+
+.op-dropzone.op-empty-clean:hover {
+  border-color: var(--border-strong);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--bg-subtle) 65%, var(--bg-surface)) 0%,
+    var(--bg-surface) 100%
+  );
+  transform: none;
+}
+
+.op-dropzone.op-empty-error {
+  border: 1px solid rgba(225, 29, 72, 0.24);
+  background: linear-gradient(
+    180deg,
+    var(--rose-soft) 0%,
+    var(--bg-surface) 72%
+  );
+}
+
+.op-dropzone.op-empty-error:hover {
+  border-color: rgba(225, 29, 72, 0.36);
+  background: linear-gradient(
+    180deg,
+    var(--rose-soft) 0%,
+    var(--bg-surface) 72%
+  );
+  transform: none;
+}
+
+.op-empty-icon {
+  width: 56px;
+  height: 56px;
+  border-radius: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--primary-soft);
+  color: var(--primary);
+  border: 1px solid var(--primary-soft-border);
+  box-shadow: 0 0 0 6px color-mix(in srgb, var(--primary) 7%, transparent);
+  margin-bottom: 4px;
+}
+
+.op-empty-icon.is-error {
+  background: var(--rose-soft);
+  color: var(--rose);
+  border-color: rgba(225, 29, 72, 0.28);
+  box-shadow: 0 0 0 6px rgba(225, 29, 72, 0.08);
+}
+
+.op-empty-meta-pill {
+  margin-top: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.op-empty-meta-pill strong {
+  color: var(--text-main);
+  font-variant-numeric: tabular-nums;
+}
+
 /* Panel & filter toolbar */
 .op-panel {
   background: var(--bg-surface);

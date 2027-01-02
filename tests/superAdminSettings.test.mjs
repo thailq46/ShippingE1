@@ -374,6 +374,6 @@ test('Centralized appConfig, SettingsPage, Sidebar, App, TemplateModal, and Orde
   assert.doesNotMatch(opSrc, /id="op-gs-key"/);
   assert.match(opSrc, /const openGsModal = \(\) => \{\s*if \(!auth\?\.isSuperAdmin\)/);
   assert.doesNotMatch(opSrc, /V1584553_SP/);
-  assert.equal((opSrc.match(/\{auth\?\.isSuperAdmin && \(\s*<button[\s\S]*?onClick=\{openGsModal\}/g) || []).length, 2);
+  assert.equal((opSrc.match(/\{auth\?\.isSuperAdmin && \(\s*<button[\s\S]*?onClick=\{openGsModal\}/g) || []).length, 1);
   assert.match(opSrc, /Mở Cài đặt hệ thống/);
 });

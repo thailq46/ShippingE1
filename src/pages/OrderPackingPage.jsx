@@ -6,6 +6,7 @@ import {
   Download,
   FileSpreadsheet,
   FolderKanban,
+  Inbox,
   Layers,
   Loader2,
   Package,
@@ -976,7 +977,9 @@ export function OrderPackingPage({
           <p className="op-hero-sub">
             {store.isLiveDb
               ? store.isSyncing && !store.syncConfig?.spreadsheetName
-                ? `Đang tải dữ liệu ${formatModelBadgeLabel(store.activeModel)} từ Google Sheets...`
+                ? store.activeModel
+                  ? `Đang tải dữ liệu ${formatModelBadgeLabel(store.activeModel)} từ Google Sheets...`
+                  : 'Đang tải danh sách Model từ Google Sheets...'
                 : `Kết nối trực tiếp Google Sheets${
                     store.syncConfig?.spreadsheetName
                       ? `: ${store.syncConfig.spreadsheetName}`
@@ -1233,52 +1236,61 @@ export function OrderPackingPage({
         store.planRows.length === 0 &&
         (store.isSyncing || store.syncStatus === 'syncing' ? (
           <TableLoadingSkeleton
-            title={`Đang tải dữ liệu ${formatModelBadgeLabel(store.activeModel)} từ Google Sheets...`}
+            title={
+              store.activeModel
+                ? `Đang tải dữ liệu ${formatModelBadgeLabel(store.activeModel)} từ Google Sheets...`
+                : 'Đang tải danh sách Model từ Google Sheets...'
+            }
             subtitle="Vui lòng chờ giây lát, hệ thống đang đồng bộ Plan ship, Check sheet PK & Master A1."
             rows={7}
           />
-        ) : (
-          <div className="op-dropzone">
-            <div className="op-dropzone-icon">
-              <Sheet size={22} />
+        ) : store.syncStatus === 'error' ? (
+          <div className="op-dropzone op-empty-error" role="alert">
+            <div className="op-empty-icon is-error" aria-hidden="true">
+              <AlertTriangle size={24} strokeWidth={2} />
             </div>
             <div className="op-dropzone-title">
-              Chưa có dữ liệu Plan ship
+              Không thể tải dữ liệu từ Google Sheets
             </div>
             <div className="op-dropzone-desc">
-              Dữ liệu được tải trực tiếp từ <strong>Google Sheets</strong> (<code>A1</code>,{' '}
-              <code>Plan ship</code>). Dữ liệu <strong>Master A1</strong> hiện có:{' '}
-              <strong>{store.a1Rows.length} SKU</strong>.
+              {store.syncError ||
+                'Không kết nối được tới file Google Sheets của model này.'}
             </div>
             <div className="op-dropzone-actions">
               <button
                 type="button"
                 className="btn btn-sm btn-primary"
-                onClick={() => setDcModalOpen(true)}
+                disabled={store.isSyncing}
+                onClick={() =>
+                  store.syncFromGoogleSheets({
+                    wantA1: true,
+                    wantPlan: true,
+                    planMode: 'replace',
+                    keepCheckOverrides: true,
+                  })
+                }
               >
-                <FileSpreadsheet size={14} />
-                Làm từ file DC
+                <RefreshCw size={14} className={store.isSyncing ? 'op-spin' : ''} />
+                Thử lại
               </button>
-              {auth?.isSuperAdmin && (
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={openGsModal}
-                >
-                  <Sheet size={14} />
-                  {store.isLiveDb ? 'Cài đặt DB' : 'Kết nối Google Sheets'}
-                </button>
-              )}
-              {canEdit && (
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={openNewPlanModal}
-                >
-                  <Plus size={14} />
-                  Nhập tay 1 dòng
-                </button>
-              )}
+            </div>
+          </div>
+        ) : (
+          <div className="op-dropzone op-empty-clean" role="status">
+            <div className="op-empty-icon" aria-hidden="true">
+              <Inbox size={24} strokeWidth={1.8} />
+            </div>
+            <div className="op-dropzone-title">Chưa có dữ liệu Plan ship</div>
+            <div className="op-dropzone-desc">
+              Dữ liệu được tải trực tiếp từ <strong>Google Sheets</strong> (
+              <code>A1</code>, <code>Plan ship</code>). Khi sheet có dòng mới sẽ
+              tự hiển thị tại đây.
+            </div>
+            <div className="op-empty-meta-pill">
+              <Database size={13} aria-hidden="true" />
+              <span>
+                Master A1: <strong>{store.a1Rows.length} SKU</strong>
+              </span>
             </div>
           </div>
         ))}

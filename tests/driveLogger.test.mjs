@@ -770,6 +770,28 @@ test('Frontend createLogger batches, enforces ring-buffer cap, uses text/plain, 
   assert.equal(listeners.has('error'), false);
   assert.equal(listeners.has('unhandledrejection'), false);
   logger.destroy();
+
+  // Apps Script logical failure on HTTP 200 ({ok: false, error}) must requeue & return error
+  const gasFailLogger = createLogger({
+    endpointUrl: 'https://script.google.com/macros/s/test/exec',
+    flushIntervalMs: 60000,
+    fetchFn: async () => ({
+      ok: true,
+      json: async () => ({ok: false, error: 'UNKNOWN_POST_ACTION'}),
+    }),
+  });
+  gasFailLogger.info('test:logical_fail', 'should requeue');
+  const logicalRes = await gasFailLogger.flush();
+  assert.equal(logicalRes.ok, false);
+  assert.match(logicalRes.error, /UNKNOWN_POST_ACTION/);
+  assert.equal(gasFailLogger.getQueueSize(), 1);
+  gasFailLogger.destroy();
+
+  // Sticky footer layout stays pinned at bottom of viewport on short pages
+  const globalCss = readText('src/styles/global.css');
+  const layoutCss = readText('src/styles/layout.css');
+  assert.match(layoutCss, /\.app-main\s*\{[^}]*min-height:\s*100vh;[^}]*display:\s*flex;[^}]*flex-direction:\s*column;/s);
+  assert.match(globalCss, /\.app-footer\s*\{[^}]*margin-top:\s*auto;[^}]*flex-shrink:\s*0;/s);
 });
 
 test('Code.gs, OrderPacking.gs, and main.jsx wire logger middleware safely', () => {
