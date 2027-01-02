@@ -1096,9 +1096,70 @@ function toIsoDate(val, tz) {
   return s;
 }
 
+function getRegistrySpreadsheetId() {
+  const cfg = getScriptConfig();
+  const regId = extractSpreadsheetIdGs(cfg.registrySpreadsheetId);
+  if (regId) return regId;
+  if (cfg.spreadsheetId) return cfg.spreadsheetId;
+  return '';
+}
+
+function readAppConfigMapById(ssId) {
+  const cleanId = String(ssId || '').trim();
+  if (!cleanId) return null;
+  const cached = readCacheJson(CACHE_KEY_APP_CONFIG_PREFIX + cleanId);
+  if (cached && typeof cached === 'object' && !Array.isArray(cached)) {
+    return cached;
+  }
+  return null;
+}
+
+function resolveMappingFromAppConfigMap(regMap, mk) {
+  if (!regMap || typeof regMap !== 'object') return null;
+  const checkKeys = (keys, scope) => {
+    for (let k = 0; k < keys.length; k++) {
+      const wanted = keys[k];
+      const entry = regMap[wanted];
+      if (entry && entry.rawJson) {
+        try {
+          const parsed = JSON.parse(entry.rawJson);
+          return {
+            mapping: normalizeColumnMapping(parsed),
+            source: 'sheet',
+            scope: scope,
+            configKey: wanted,
+            updatedAt: entry.updatedAt || '',
+          };
+        } catch (err) {
+          Logger.log('Invalid column mapping JSON in _AppConfig: ' + err);
+        }
+      }
+    }
+    return null;
+  };
+  if (mk) {
+    const exact = checkKeys([MAPPING_CONFIG_KEY + ':' + mk], 'model');
+    if (exact) return exact;
+  }
+  return checkKeys([MAPPING_CONFIG_KEY + ':default', MAPPING_CONFIG_KEY], 'default');
+}
+
+function readColumnMappingFast(targetSs, modelKey) {
+  const mk = cleanCellText(modelKey).toUpperCase().replace(/[^A-Z0-9_]+/g, '');
+  const regId = getRegistrySpreadsheetId();
+  if (regId) {
+    const cachedRegMap = readAppConfigMapById(regId);
+    if (cachedRegMap) {
+      const hit = resolveMappingFromAppConfigMap(cachedRegMap, mk);
+      if (hit) return hit;
+    }
+  }
+  return readColumnMappingFromSheet(targetSs, modelKey, openRegistrySpreadsheet());
+}
+
 function readA1Sheet(sheet) {
   const lastRow = sheet.getLastRow();
-  const lastCol = Math.min(Math.max(sheet.getLastColumn(), 17), 40);
+  const lastCol = Math.min(Math.max(sheet.getLastColumn(), 17), 24);
   if (lastRow < 2) {
     return {rows: [], duplicates: [], headerRow: -1};
   }
@@ -1288,7 +1349,7 @@ function readPlanShipSheet(sheet, tz, columnMapping) {
   const lastRow = sheet.getLastRow();
   const lastCol = Math.min(
     Math.max(sheet.getLastColumn(), maxConfiguredCol),
-    60,
+    Math.max(maxConfiguredCol + 4, 30),
   );
   if (lastRow < 2) {
     return {rows: [], headerRow: -1};
@@ -1432,11 +1493,7 @@ function handleOpDoGet_(e) {
       params.planSheet || DEFAULT_PLAN_SHEET,
     ).trim();
 
-    const mappingInfo = readColumnMappingFromSheet(
-      ss,
-      params.modelKey,
-      openRegistrySpreadsheet(),
-    );
+    const mappingInfo = readColumnMappingFast(ss, params.modelKey);
 
     if (action === 'getColumnMapping') {
       return jsonResponse({

@@ -44,7 +44,7 @@ test('Plan/PK/Summary empty state hides dropzone while syncing, separates error 
   assert.doesNotMatch(block, /Cài đặt DB/);
 });
 
-test('useOrderPackingStore waits for loadModels() before initial sync (prevents CGY4 -> 4CS4 abort flash)', () => {
+test('useOrderPackingStore waits for loadModels() on cold visit and parallel-loads when cached activeModel exists', () => {
   const storeSrc = fs.readFileSync(
     new URL('../src/hooks/useOrderPackingStore.js', import.meta.url),
     'utf8',
@@ -52,7 +52,9 @@ test('useOrderPackingStore waits for loadModels() before initial sync (prevents 
   assert.match(storeSrc, /const \[modelsLoaded, setModelsLoaded\] = useState\(!isLiveDb\);/);
   assert.match(storeSrc, /ORDER_PACKING_MODELS_CACHE/);
   assert.match(storeSrc, /setIsLoadingModels\(false\);\s*setModelsLoaded\(true\);/);
-  assert.match(storeSrc, /if \(!isLiveDb \|\| !modelsLoaded\) return;/);
+  assert.match(storeSrc, /const hasCachedActiveModel = Boolean\(isLiveDb && activeModel\?\.spreadsheetId\);/);
+  assert.match(storeSrc, /if \(!isLiveDb \|\| \(!modelsLoaded && !hasCachedActiveModel\)\) return;/);
+  assert.match(storeSrc, /lastAutoSyncTargetRef\.current === targetKey/);
   assert.match(storeSrc, /appLogger\.error\(\s*'orderPacking:sync'/);
   assert.match(storeSrc, /void appLogger\.flush\(\);/);
   assert.match(storeSrc, /appLogger\.error\('orderPacking:saveModel'/);

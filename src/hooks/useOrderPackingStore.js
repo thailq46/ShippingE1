@@ -34,6 +34,7 @@ import {
 } from '../utils/modelRegistryHelpers';
 import {DEFAULT_ORDER_PACKING_CONFIG} from '../config/appConfig';
 import {appLogger} from '../utils/logger';
+import { createModelDataCache } from '../utils/modelDataCache';
 import { createSyncController } from '../utils/syncRaceGuard';
 
 const ENV_PACKING_SYNC_CONFIG = {
@@ -133,6 +134,14 @@ export function useOrderPackingStore(showToast, auth) {
   if (!syncControllerRef.current) {
     syncControllerRef.current = createSyncController();
   }
+  const modelDataCacheRef = useRef(null);
+  if (!modelDataCacheRef.current) {
+    modelDataCacheRef.current = createModelDataCache({
+      maxEntries: 8,
+      ttlMs: 5 * 60 * 1000,
+    });
+  }
+  const lastAutoSyncTargetRef = useRef('');
 
   useEffect(() => {
     const ctrl = syncControllerRef.current;
@@ -428,6 +437,7 @@ export function useOrderPackingStore(showToast, auth) {
 
   const disconnectDb = useCallback(() => {
     if (!requireAdmin()) return;
+    modelDataCacheRef.current.clear();
     setSyncConfig((prev) => ({
       ...prev,
       webAppUrl: '',
@@ -685,6 +695,8 @@ export function useOrderPackingStore(showToast, auth) {
 
         let loadedA1Count = 0;
         let loadedPlanCount = 0;
+        let cachedA1Rows = null;
+        let cachedPlanRows = null;
 
         if (wantA1 && Array.isArray(data.a1Rows)) {
           const normalizedA1 = data.a1Rows
@@ -715,6 +727,7 @@ export function useOrderPackingStore(showToast, auth) {
             };
           });
           setA1Rows(normalizedA1);
+          cachedA1Rows = normalizedA1;
           loadedA1Count = normalizedA1.length;
         }
 
@@ -751,12 +764,45 @@ export function useOrderPackingStore(showToast, auth) {
             pkOverrides: isLiveDb ? {} : keepCheckOverrides ? prev.pkOverrides : {},
             lastFileName: `Google Sheets: ${data.spreadsheetName || 'Order Packing'}`,
           }));
+          if (planMode === 'replace') {
+            cachedPlanRows = normalizedPlan;
+          }
           loadedPlanCount = normalizedPlan.length;
         }
 
         applyRemoteColumnMapping(data);
 
         const syncedAt = new Date().toISOString();
+        const remoteMapping = data?.columnMapping && data?.columnMappingMeta?.source === 'sheet'
+          ? normalizeColumnMapping(data.columnMapping)
+          : null;
+        const remoteMappingMeta = remoteMapping
+          ? {
+              source: 'sheet',
+              updatedAt: data.columnMappingMeta?.updatedAt || '',
+              sheetName: data.columnMappingMeta?.sheetName || '_AppConfig',
+            }
+          : null;
+        if (token.modelKey && planMode === 'replace') {
+          if (cachedA1Rows && cachedPlanRows) {
+            modelDataCacheRef.current.set(token.modelKey, {
+              a1Rows: cachedA1Rows,
+              planRows: cachedPlanRows,
+              spreadsheetName: data.spreadsheetName || '',
+              syncedAt,
+              columnMapping: remoteMapping,
+              columnMappingMeta: remoteMappingMeta,
+            });
+          } else if (cachedA1Rows || cachedPlanRows) {
+            modelDataCacheRef.current.patch(token.modelKey, {
+              ...(cachedA1Rows ? { a1Rows: cachedA1Rows } : {}),
+              ...(cachedPlanRows ? { planRows: cachedPlanRows } : {}),
+              spreadsheetName: data.spreadsheetName || '',
+              syncedAt,
+              ...(remoteMapping ? { columnMapping: remoteMapping, columnMappingMeta: remoteMappingMeta } : {}),
+            });
+          }
+        }
         setSyncConfig((prev) => ({
           ...prev,
           spreadsheetName: data.spreadsheetName || '',
@@ -837,21 +883,51 @@ export function useOrderPackingStore(showToast, auth) {
       // 1. Hủy ngay request cũ đang bay & vô hiệu hóa mọi response cũ về trễ (zero flash!)
       syncControllerRef.current.cancelActive(target.modelKey);
 
-      // 2. Xóa sạch dữ liệu cũ + tên file cũ ngay lập tức
-      setA1Rows([]);
-      setStateMeta((prev) => ({
-        ...prev,
-        projectName: `${target.project} - ${target.modelName}`,
-        planRows: [],
-        pkOverrides: {},
-      }));
-      setColumnMapping(DEFAULT_COLUMN_MAPPING);
-      setColumnMappingMeta({ source: 'default', updatedAt: '', sheetName: '_AppConfig' });
-      setSyncConfig((prev) => ({
-        ...prev,
-        spreadsheetName: '',
-        lastSyncedAt: '',
-      }));
+      // 2. SWR RAM Cache: nếu đã xem Model này trong phiên hiện tại -> hiển thị tức thì (<50ms)
+      //    rồi đồng bộ ngầm lại từ Google Sheets qua thanh loading mỏng ở đầu bảng.
+      const cached = isLiveDb
+        ? modelDataCacheRef.current.get(target.modelKey)
+        : null;
+      if (cached) {
+        setA1Rows(cached.a1Rows);
+        setStateMeta((prev) => ({
+          ...prev,
+          projectName: `${target.project} - ${target.modelName}`,
+          planRows: cached.planRows,
+          pkOverrides: {},
+        }));
+        if (cached.columnMapping) {
+          setColumnMapping(cached.columnMapping);
+          setColumnMappingMeta(
+            cached.columnMappingMeta || {
+              source: 'sheet',
+              updatedAt: '',
+              sheetName: '_AppConfig',
+            },
+          );
+        }
+        setSyncConfig((prev) => ({
+          ...prev,
+          spreadsheetName: cached.spreadsheetName || '',
+          lastSyncedAt: cached.syncedAt || '',
+        }));
+      } else {
+        // Cache miss: xóa sạch dữ liệu cũ + tên file cũ ngay lập tức
+        setA1Rows([]);
+        setStateMeta((prev) => ({
+          ...prev,
+          projectName: `${target.project} - ${target.modelName}`,
+          planRows: [],
+          pkOverrides: {},
+        }));
+        setColumnMapping(DEFAULT_COLUMN_MAPPING);
+        setColumnMappingMeta({ source: 'default', updatedAt: '', sheetName: '_AppConfig' });
+        setSyncConfig((prev) => ({
+          ...prev,
+          spreadsheetName: '',
+          lastSyncedAt: '',
+        }));
+      }
       if (isLiveDb) {
         setIsSyncing(true);
         setSyncStatus('syncing');
@@ -890,11 +966,18 @@ export function useOrderPackingStore(showToast, auth) {
     [models, activeModelKey, isLiveDb, syncConfig, syncFromGoogleSheets],
   );
 
+  // Khi cache đã có activeModel hợp lệ (từ lần mở trước), chạy SONG SONG listModels & load để giảm ~50% thời gian F5!
+  // Khi cold visit chưa có cache, vẫn đợi loadModels() trước để tránh load nhầm CGY4 rồi abort.
+  const hasCachedActiveModel = Boolean(isLiveDb && activeModel?.spreadsheetId);
+
   useEffect(() => {
     if (!isLiveDb) {
+      lastAutoSyncTargetRef.current = '';
       setModelsLoaded(true);
       return;
     }
+    modelDataCacheRef.current.clear();
+    lastAutoSyncTargetRef.current = '';
     setModelsLoaded(false);
     setSyncStatus('syncing');
     loadModels({ silent: true });
@@ -902,13 +985,22 @@ export function useOrderPackingStore(showToast, auth) {
   }, [syncConfig.webAppUrl, syncConfig.apiKey]);
 
   // Tự động fetch dữ liệu trực tiếp từ Google Sheets khi mở app hoặc đổi Model (Live DB).
-  // Đợi loadModels() hoàn tất trước để không load nhầm CGY4 rồi abort nhảy sang Model thật!
+  // De-dup bằng targetKey để khi loadModels() xong và trả về đúng model đang cache thì KHÔNG double-fetch!
   useEffect(() => {
-    if (!isLiveDb || !modelsLoaded) return;
+    if (!isLiveDb || (!modelsLoaded && !hasCachedActiveModel)) return;
+    const targetKey = [
+      effectiveSyncConfig.webAppUrl,
+      effectiveSyncConfig.spreadsheetId,
+      effectiveSyncConfig.a1SheetName,
+      effectiveSyncConfig.planSheetName,
+    ].join('|');
+    if (lastAutoSyncTargetRef.current === targetKey) return;
+    lastAutoSyncTargetRef.current = targetKey;
     syncFromGoogleSheets({ silent: true, wantA1: true, wantPlan: true, planMode: 'replace' });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     modelsLoaded,
+    hasCachedActiveModel,
     effectiveSyncConfig.webAppUrl,
     effectiveSyncConfig.apiKey,
     effectiveSyncConfig.spreadsheetId,
@@ -964,7 +1056,8 @@ export function useOrderPackingStore(showToast, auth) {
             authToken,
           });
 
-          // Cập nhật giao diện ngay lập tức rồi đồng bộ lại từ Google Sheets
+          // Cập nhật giao diện ngay lập tức rồi vô hiệu hóa cache RAM và đồng bộ lại từ Google Sheets
+          modelDataCacheRef.current.invalidate(activeModel?.modelKey);
           setStateMeta((prev) => ({
             ...prev,
             planRows: [...prev.planRows, ...newPlanWithIds],
@@ -1102,6 +1195,7 @@ export function useOrderPackingStore(showToast, auth) {
 
             const finalRemark =
               res.mergedRemark !== undefined ? res.mergedRemark : mergedRemark;
+            modelDataCacheRef.current.invalidate(activeModel?.modelKey);
             setStateMeta((prev) => ({
               ...prev,
               pkOverrides: {},
@@ -1236,6 +1330,7 @@ export function useOrderPackingStore(showToast, auth) {
               ? `Đã cập nhật SKU "${res.item.sku}" (dòng ${res.rowNumber}) trên Google Sheets!`
               : `Đã thêm SKU "${res.item.sku}" vào dòng ${res.rowNumber} trên Google Sheets!`,
           );
+          modelDataCacheRef.current.invalidate(activeModel?.modelKey);
           await syncFromGoogleSheets({
             silent: true,
             wantA1: true,
@@ -1313,6 +1408,7 @@ export function useOrderPackingStore(showToast, auth) {
           showToast?.(
             `Đã xóa SKU "${res.deletedSku}" (dòng ${res.deletedRowNumber}) trên Google Sheets!`,
           );
+          modelDataCacheRef.current.invalidate(activeModel?.modelKey);
           await syncFromGoogleSheets({
             silent: true,
             wantA1: true,

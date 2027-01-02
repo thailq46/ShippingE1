@@ -40,9 +40,19 @@ const LOG_LEVEL_PRIORITY = {
 const SENSITIVE_KEY_RE =
   /^(password|oldpassword|newpassword|passwordhash|password_hash|apikey|api_key|token|authtoken|auth_token|accesstoken|refreshtoken|jwt|jwtsecret|jwt_secret|authorization|cookie|secret|pin|settingspin|settings_pin|credential|credentials)$/i;
 
+const ALWAYS_SKIP_AUDIT_ACTIONS = {
+  ping: true,
+  appendClientLogs: true,
+};
+
 const SKIP_AUDIT_ACTIONS = {
   ping: true,
   appendClientLogs: true,
+  listModels: true,
+  load: true,
+  getColumnMapping: true,
+  getAppConfig: true,
+  inspectSpreadsheet: true,
 };
 
 function extractDriveFolderId_(rawValue) {
@@ -603,46 +613,53 @@ function withAuditLogMiddleware(serviceName, method, e, handlerFn) {
   const startMs = Date.now();
   const traceId = generateTraceId();
   const reqMeta = parseRequestMeta_(method, e);
-  const skipAudit = Boolean(SKIP_AUDIT_ACTIONS[reqMeta.action]);
+  const alwaysSkip = Boolean(ALWAYS_SKIP_AUDIT_ACTIONS[reqMeta.action]);
+  const skipOnSuccess = Boolean(SKIP_AUDIT_ACTIONS[reqMeta.action]);
 
   try {
     const response = handlerFn();
-    if (!skipAudit) {
+    if (!alwaysSkip) {
       const parsed = parseJsonResponseSafe_(response);
       const isOk = parsed ? parsed.ok !== false : true;
+      // Bỏ qua ghi Drive khi các action đọc (load/listModels/...) thành công để giảm 2-4s latency & tránh tranh chấp lock;
+      // vẫn ghi lại ngay lập tức nếu request đọc bị lỗi/rejected hoặc bất kỳ action ghi nào!
+      if (!(skipOnSuccess && isOk)) {
+        recordAuditLog({
+          level: isOk ? 'INFO' : 'WARN',
+          source: 'backend',
+          service: serviceName,
+          action: method + ':' + reqMeta.action,
+          traceId: traceId,
+          actor: reqMeta.actor,
+          modelKey: reqMeta.modelKey,
+          status: isOk ? 'ok' : 'rejected',
+          durationMs: Date.now() - startMs,
+          message: isOk
+            ? method + ' ' + reqMeta.action + ' succeeded'
+            : method + ' ' + reqMeta.action + ' rejected: ' + String(parsed.error || ''),
+          error: isOk ? undefined : String(parsed.error || 'UNKNOWN_ERROR'),
+          meta: reqMeta.params,
+        });
+      }
+    }
+    return response;
+  } catch (err) {
+    if (!alwaysSkip) {
       recordAuditLog({
-        level: isOk ? 'INFO' : 'WARN',
+        level: 'ERROR',
         source: 'backend',
         service: serviceName,
         action: method + ':' + reqMeta.action,
         traceId: traceId,
         actor: reqMeta.actor,
         modelKey: reqMeta.modelKey,
-        status: isOk ? 'ok' : 'rejected',
+        status: 'exception',
         durationMs: Date.now() - startMs,
-        message: isOk
-          ? method + ' ' + reqMeta.action + ' succeeded'
-          : method + ' ' + reqMeta.action + ' rejected: ' + String(parsed.error || ''),
-        error: isOk ? undefined : String(parsed.error || 'UNKNOWN_ERROR'),
+        message: method + ' ' + reqMeta.action + ' threw exception',
+        error: err,
         meta: reqMeta.params,
       });
     }
-    return response;
-  } catch (err) {
-    recordAuditLog({
-      level: 'ERROR',
-      source: 'backend',
-      service: serviceName,
-      action: method + ':' + reqMeta.action,
-      traceId: traceId,
-      actor: reqMeta.actor,
-      modelKey: reqMeta.modelKey,
-      status: 'exception',
-      durationMs: Date.now() - startMs,
-      message: method + ' ' + reqMeta.action + ' threw exception',
-      error: err,
-      meta: reqMeta.params,
-    });
     throw err;
   }
 }
